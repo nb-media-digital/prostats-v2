@@ -1,0 +1,259 @@
+// Spielansicht: Video links, Arbeitsschritte rechts.
+import * as store from '../store.js';
+import { h, clear, toast, fmtTime, fmtDate, icon } from '../ui/dom.js';
+import { contentRect, FIELD_DEFS } from './frame.js';
+import { calibratePanel } from './calibrate.js';
+import { scanPanel } from './scan.js';
+import { reportPanel } from './report.js';
+import { eventsPanel } from './events.js';
+
+// Gewaehlte Videodateien bleiben fuer diese Sitzung im Speicher (nicht hochgeladen).
+const fileCache = new Map();
+
+export async function renderGame(root, id) {
+  const game = await store.db.get(id);
+  if (!game) {
+    root.append(h('div', { class: 'page' }, h('p', {}, 'Spiel nicht gefunden. '), h('a', { href: '#/' }, 'Zur Übersicht')));
+    return {};
+  }
+
+  // ---- Speichern (gebuendelt) ------------------------------------------------
+  let pending = {}, timer = null;
+  const saveState = h('span', { class: 'badge' }, 'Gespeichert');
+  async function flush() {
+    clearTimeout(timer); timer = null;
+    const patch = pending; pending = {};
+    if (!Object.keys(patch).length) return;
+    saveState.textContent = 'Speichert …';
+    try {
+      await store.db.update(game.id, patch, game);
+      saveState.textContent = 'Gespeichert';
+      saveState.className = 'badge';
+    } catch (err) {
+      saveState.textContent = 'Nicht gespeichert';
+      saveState.className = 'badge bad';
+      toast(err.message, 'err');
+      Object.assign(pending, patch);
+    }
+  }
+  function save(patch, now = false) {
+    Object.assign(game, patch);
+    Object.assign(pending, patch);
+    saveState.textContent = 'Ungespeichert';
+    clearTimeout(timer);
+    timer = setTimeout(flush, now ? 0 : 900);
+  }
+
+  // ---- Video ---------------------------------------------------------------------
+  const video = h('video', { playsinline: true, preload: 'auto' });
+  const overlay = h('canvas', { class: 'overlay' });
+  const fileInput = h('input', { type: 'file', accept: 'video/*,.mov,.mp4,.m4v', style: { display: 'none' } });
+  const empty = h('div', { class: 'empty' },
+    icon('film', 36),
+    h('div', {}, game.video_name ? `Video „${game.video_name}“ wieder auswählen` : 'Spielvideo auswählen oder hierher ziehen'),
+    h('div', { class: 'small dim' }, 'Das Video bleibt auf deinem Rechner und wird nicht hochgeladen.'),
+    h('button', { class: 'btn primary', onClick: () => fileInput.click() }, 'Video auswählen'));
+  const stage = h('div', { class: 'stage' }, video, overlay, empty);
+
+  const ctx = {
+    game, video, stage, overlay, save, flush,
+    file: null, url: null, draw: null,
+    frameListeners: new Set(),
+    onFrame(fn) { this.frameListeners.add(fn); return () => this.frameListeners.delete(fn); },
+    emitFrame() { for (const fn of this.frameListeners) fn(); },
+    seek(t) { video.currentTime = Math.max(0, Math.min(t, video.duration || t)); },
+    sceneEnd: null,
+    playScene(t, lead = 6, length = 12) {
+      if (!ctx.url) return toast('Bitte zuerst das Video auswählen.', 'err');
+      ctx.seek(t - lead);
+      ctx.sceneEnd = t - lead + length;
+      video.play();
+    },
+    redraw: () => drawOverlay(),
+    refreshTabs: () => renderTabs(),
+  };
+
+  function loadFile(file) {
+    if (!file) return;
+    if (game.video_name && (file.name !== game.video_name || (game.video_size && file.size !== game.video_size))) {
+      toast(`Achtung: Gespeichert war „${game.video_name}“. Neue Datei wird verwendet.`, 'info');
+    }
+    if (ctx.url) URL.revokeObjectURL(ctx.url);
+    ctx.file = file;
+    ctx.url = URL.createObjectURL(file);
+    fileCache.set(game.id, file);
+    video.src = ctx.url;
+    empty.style.display = 'none';
+  }
+  fileInput.addEventListener('change', () => loadFile(fileInput.files[0]));
+  stage.addEventListener('dragover', (e) => { e.preventDefault(); stage.classList.add('dragover'); });
+  stage.addEventListener('dragleave', () => stage.classList.remove('dragover'));
+  stage.addEventListener('drop', (e) => {
+    e.preventDefault(); stage.classList.remove('dragover');
+    const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('video/') || /\.(mov|mp4|m4v)$/i.test(x.name));
+    if (f) loadFile(f); else toast('Das ist keine Videodatei.', 'err');
+  });
+  video.addEventListener('loadedmetadata', () => {
+    save({ video_name: ctx.file.name, video_size: ctx.file.size, video_duration: video.duration });
+    drawOverlay(); renderTabs(); updateTime(); ctx.emitFrame();
+  });
+  video.addEventListener('error', () => {
+    toast('Dieses Video kann der Browser nicht abspielen. Tipp: In Safari öffnen oder vorher in H.264 umwandeln.', 'err');
+  });
+
+  // ---- Transportleiste --------------------------------------------------------
+  const playBtn = h('button', { class: 'btn icon-only', 'aria-label': 'Abspielen', onClick: () => (video.paused ? video.play() : video.pause()) }, icon('play'));
+  const seekbar = h('input', { type: 'range', class: 'seekbar', min: 0, max: 1000, value: 0, 'aria-label': 'Position im Video',
+    onInput: () => { if (video.duration) ctx.seek((seekbar.value / 1000) * video.duration); } });
+  const timeEl = h('span', { class: 'time' }, '0:00 / 0:00');
+  const speed = h('select', { 'aria-label': 'Geschwindigkeit', onChange: () => { video.playbackRate = Number(speed.value); } },
+    ...[0.5, 1, 2, 4].map((r) => h('option', { value: r, selected: r === 1 }, `${r}×`)));
+  function updateTime() {
+    const d = video.duration || 0, t = video.currentTime || 0;
+    timeEl.textContent = `${fmtTime(t)} / ${fmtTime(d)}`;
+    if (d && document.activeElement !== seekbar) seekbar.value = Math.round((t / d) * 1000);
+  }
+  video.addEventListener('timeupdate', () => {
+    updateTime();
+    if (ctx.sceneEnd !== null && video.currentTime >= ctx.sceneEnd) { video.pause(); ctx.sceneEnd = null; }
+  });
+  video.addEventListener('play', () => { clear(playBtn).append(icon('pause')); playBtn.setAttribute('aria-label', 'Pause'); });
+  video.addEventListener('pause', () => { clear(playBtn).append(icon('play')); playBtn.setAttribute('aria-label', 'Abspielen'); ctx.emitFrame(); });
+  video.addEventListener('seeked', () => { updateTime(); if (video.paused) ctx.emitFrame(); });
+  const step = (s) => () => { video.pause(); ctx.seek(video.currentTime + s); };
+  const transport = h('div', { class: 'transport' },
+    playBtn,
+    h('button', { class: 'btn icon-only', 'aria-label': '5 Sekunden zurück', title: '5 s zurück (←)', onClick: step(-5) }, icon('rew')),
+    h('button', { class: 'btn icon-only', 'aria-label': '5 Sekunden vor', title: '5 s vor (→)', onClick: step(5) }, icon('fwd')),
+    h('button', { class: 'btn sm', title: 'Ein Bild zurück (,)', onClick: step(-1 / 30) }, '−1 Bild'),
+    h('button', { class: 'btn sm', title: 'Ein Bild vor (.)', onClick: step(1 / 30) }, '+1 Bild'),
+    seekbar, timeEl, speed,
+    h('button', { class: 'btn sm ghost', onClick: () => fileInput.click() }, 'Video wechseln'));
+
+  const onKey = (e) => {
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+    if (e.code === 'Space') { e.preventDefault(); video.paused ? video.play() : video.pause(); }
+    else if (e.key === 'ArrowLeft') step(-5)();
+    else if (e.key === 'ArrowRight') step(5)();
+    else if (e.key === ',') step(-1 / 30)();
+    else if (e.key === '.') step(1 / 30)();
+  };
+  window.addEventListener('keydown', onKey);
+
+  // ---- Boxen der Anzeigetafel ueber dem Video zeichnen ------------------------
+  function drawOverlay() {
+    const dpr = window.devicePixelRatio || 1;
+    const W = overlay.clientWidth, H = overlay.clientHeight;
+    overlay.width = W * dpr; overlay.height = H * dpr;
+    const g = overlay.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    if (!video.videoWidth) return;
+    const r = contentRect(video);
+    const fields = game.calibration?.fields || {};
+    const box = (f, color, label, dashed) => {
+      const x = r.x + f.x * r.w, y = r.y + f.y * r.h, w = f.w * r.w, hh = f.h * r.h;
+      g.strokeStyle = color; g.lineWidth = 2; g.setLineDash(dashed ? [6, 4] : []);
+      g.strokeRect(x, y, w, hh);
+      g.setLineDash([]);
+      g.font = '600 12px Inter, sans-serif';
+      const tw = g.measureText(label).width + 10;
+      g.fillStyle = color; g.fillRect(x, Math.max(0, y - 18), tw, 18);
+      g.fillStyle = '#0A0E0D'; g.fillText(label, x + 5, Math.max(13, y - 5));
+    };
+    for (const [k, def] of Object.entries(FIELD_DEFS)) if (fields[k]) box(fields[k], def.color, def.label, false);
+    if (ctx.draw?.temp) box(ctx.draw.temp, '#FFFFFF', 'neu', true);
+  }
+  const ro = new ResizeObserver(() => drawOverlay());
+  ro.observe(stage);
+
+  // Box ziehen (nur im Schritt "Anzeigetafel")
+  let dragStart = null;
+  const toNorm = (e) => {
+    const rect = overlay.getBoundingClientRect(), r = contentRect(video);
+    return {
+      x: Math.min(1, Math.max(0, (e.clientX - rect.left - r.x) / r.w)),
+      y: Math.min(1, Math.max(0, (e.clientY - rect.top - r.y) / r.h)),
+    };
+  };
+  overlay.addEventListener('pointerdown', (e) => {
+    if (!ctx.draw) return;
+    overlay.setPointerCapture(e.pointerId);
+    dragStart = toNorm(e);
+  });
+  overlay.addEventListener('pointermove', (e) => {
+    if (!ctx.draw || !dragStart) return;
+    const p = toNorm(e);
+    ctx.draw.temp = { x: Math.min(dragStart.x, p.x), y: Math.min(dragStart.y, p.y), w: Math.abs(p.x - dragStart.x), h: Math.abs(p.y - dragStart.y) };
+    drawOverlay();
+  });
+  overlay.addEventListener('pointerup', () => {
+    if (!ctx.draw || !dragStart) return;
+    const rect = ctx.draw.temp;
+    dragStart = null;
+    if (rect && rect.w > 0.004 && rect.h > 0.004) ctx.draw.onRect(rect);
+    if (ctx.draw) ctx.draw.temp = null;
+    drawOverlay();
+  });
+
+  // ---- Kopf, Reiter, Seitenleiste --------------------------------------------
+  const head = h('header', { class: 'game-head' },
+    h('a', { class: 'btn icon-only ghost', href: '#/', 'aria-label': 'Zur Übersicht' }, icon('back')),
+    h('div', {}, h('h1', {}, `${game.heim} – ${game.gast}`), h('div', { class: 'muted small' }, [fmtDate(game.datum), game.halle].filter(Boolean).join(' · '))),
+    h('span', { class: 'spacer', style: { flex: 1 } }),
+    h('span', { class: `badge ${store.remote ? 'ok' : 'warn'}` }, store.remote ? 'Cloud' : 'Lokal'),
+    saveState,
+    h('button', { class: 'btn sm ghost danger', onClick: async () => {
+      if (!confirm(`Spiel „${game.heim} – ${game.gast}“ wirklich löschen? Das Video bleibt auf deinem Rechner.`)) return;
+      await store.db.remove(game.id); location.hash = '#/';
+    } }, icon('trash'), 'Löschen'));
+
+  const TABS = [
+    ['calib', 'Anzeigetafel', () => store.progressOf(game).calib],
+    ['scan', 'Scan', () => store.progressOf(game).scan > 0],
+    ['report', 'Spielbericht', () => store.progressOf(game).report],
+    ['events', 'Körbe', () => store.progressOf(game).events > 0],
+  ];
+  let active = store.progressOf(game).scan ? 'events' : 'calib';
+  const tabs = h('div', { class: 'tabs', role: 'tablist' });
+  const panelHost = h('div', { class: 'stack' });
+  let panel = null;
+  function renderTabs() {
+    clear(tabs);
+    TABS.forEach(([key, label, done], i) => tabs.append(h('button', {
+      role: 'tab', 'aria-selected': String(key === active), class: done() ? 'done' : '',
+      onClick: () => { if (key !== active) { active = key; renderTabs(); showPanel(); } },
+    }, h('span', { class: 'n' }, done() ? '✓' : String(i + 1)), label)));
+  }
+  function showPanel() {
+    if (panel?.destroy) panel.destroy();
+    ctx.draw = null; stage.classList.remove('drawing'); drawOverlay();
+    clear(panelHost);
+    const make = { calib: calibratePanel, scan: scanPanel, report: reportPanel, events: eventsPanel }[active];
+    panel = make(ctx);
+    panelHost.append(panel.el);
+  }
+
+  root.append(head, h('div', { class: 'workspace' },
+    h('section', { class: 'player-col', 'aria-label': 'Video' }, stage, transport, fileInput),
+    h('section', { class: 'side-col' }, tabs, panelHost)));
+  renderTabs();
+  showPanel();
+  if (fileCache.has(game.id)) loadFile(fileCache.get(game.id));
+
+  const beforeUnload = (e) => { if (Object.keys(pending).length) { flush(); e.preventDefault(); } };
+  window.addEventListener('beforeunload', beforeUnload);
+
+  return {
+    destroy() {
+      flush();
+      if (panel?.destroy) panel.destroy();
+      ro.disconnect();
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('beforeunload', beforeUnload);
+      video.pause();
+      video.removeAttribute('src');
+      if (ctx.url) URL.revokeObjectURL(ctx.url);
+    },
+  };
+}
