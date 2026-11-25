@@ -1,0 +1,386 @@
+{
+ "stand": {
+  "A": 40,
+  "B": 56
+ },
+ "viertel": {
+  "A": [
+   11,
+   6,
+   11,
+   12
+  ],
+  "B": [
+   17,
+   14,
+   16,
+   9
+  ]
+ },
+ "events": {
+  "A": [
+   {
+    "nr": "5",
+    "pts": 2,
+    "stand": 2,
+    "viertel": 1
+   },
+   {
+    "nr": "9",
+    "pts": 2,
+    "stand": 4,
+    "viertel": 1
+   },
+   {
+    "nr": "5",
+    "pts": 2,
+    "stand": 6,
+    "viertel": 1
+   },
+   {
+    "nr": "5",
+    "pts": 2,
+    "stand": 8,
+    "viertel": 1
+   },
+   {
+    "nr": "10",
+    "pts": 3,
+    "stand": 11,
+    "viertel": 1
+   },
+   {
+    "nr": "10",
+    "pts": 2,
+    "stand": 13,
+    "viertel": 2
+   },
+   {
+    "nr": "9",
+    "pts": 2,
+    "stand": 15,
+    "viertel": 2
+   },
+   {
+    "nr": "10",
+    "pts": 2,
+    "stand": 17,
+    "viertel": 2
+   },
+   {
+    "nr": "23",
+    "pts": 0,
+    "stand": 17,
+    "viertel": 2
+   },
+   {
+    "nr": "23",
+    "pts": 0,
+    "stand": 17,
+    "viertel": 2
+   },
+   {
+    "nr": "5",
+    "pts": 1,
+    "stand": 18,
+    "viertel": 3
+   },
+   {
+    "nr": "5",
+    "pts": 1,
+    "stand": 19,
+    "viertel": 3
+   },
+   {
+    "nr": "11",
+    "pts": 3,
+    "stand": 22,
+    "viertel": 3
+   },
+   {
+    "nr": "4",
+    "pts": 2,
+    "stand": 24,
+    "viertel": 3
+   },
+   {
+    "nr": "11",
+    "pts": 3,
+    "stand": 27,
+    "viertel": 3
+   },
+   {
+    "nr": "9",
+    "pts": 0,
+    "stand": 27,
+    "viertel": 3
+   },
+   {
+    "nr": "9",
+    "pts": 1,
+    "stand": 28,
+    "viertel": 3
+   },
+   {
+    "nr": "9",
+    "pts": 2,
+    "stand": 30,
+    "viertel": 4
+   },
+   {
+    "nr": "23",
+    "pts": 1,
+    "stand": 31,
+    "viertel": 4
+   },
+   {
+    "nr": "23",
+    "pts": 1,
+    "stand": 32,
+    "viertel": 4
+   },
+   {
+    "nr": "14",
+    "pts": 3,
+    "stand": 35,
+    "viertel": 4
+   },
+   {
+    "nr": "14",
+    "pts": 2,
+    "stand": 37,
+    "viertel": 4
+   },
+   {
+    "nr": "7",
+    "pts": 2,
+    "stand": 39,
+    "viertel": 4
+   },
+   {
+    "nr": "23",
+    "pts": 1,
+    "stand": 40,
+    "viertel": 4
+   },
+   {
+    "nr": "23",
+    "pts": 0,
+    "stand": 40,
+    "viertel": 4
+   }
+  ],
+  "B": [
+   {
+    "nr": "3",
+    "pts": 2,
+    "stand": 2,
+    "viertel": 1
+   },
+   {
+    "nr": "12",
+    "pts": 2,
+    "stand": 4,
+    "viertel": 1
+   },
+   {
+    "nr": "6",
+    "pts": 3,
+    "stand": 7,
+    "viertel": 1
+   },
+   {
+    "nr": "21",
+    "pts": 2,
+    "stand": 9,
+    "viertel": 1
+   },
+   {
+    "nr": "6",
+    "pts": 1,
+    "stand": 10,
+    "viertel": 1
+   },
+   {
+    "nr": "6",
+    "pts": 0,
+    "stand": 10,
+    "viertel": 1
+   },
+   {
+    "nr": "8",
+    "pts": 3,
+    "stand": 13,
+    "viertel": 1
+   },
+   {
+    "nr": "3",
+    "pts": 0,
+    "stand": 13,
+    "viertel": 1
+   },
+   {
+    "nr": "3",
+    "pts": 1,
+    "stand": 14,
+    "viertel": 1
+   },
+   {
+    "nr": "8",
+    "pts": 3,
+    "stand": 17,
+    "viertel": 1
+   },
+   {
+    "nr": "3",
+    "pts": 1,
+    "stand": 18,
+    "viertel": 2
+   },
+   {
+    "nr": "3",
+    "pts": 1,
+    "stand": 19,
+    "viertel": 2
+   },
+   {
+    "nr": "12",
+    "pts": 2,
+    "stand": 21,
+    "viertel": 2
+   },
+   {
+    "nr": "6",
+    "pts": 0,
+    "stand": 21,
+    "viertel": 2
+   },
+   {
+    "nr": "6",
+    "pts": 1,
+    "stand": 22,
+    "viertel": 2
+   },
+   {
+    "nr": "21",
+    "pts": 0,
+    "stand": 22,
+    "viertel": 2
+   },
+   {
+    "nr": "21",
+    "pts": 1,
+    "stand": 23,
+    "viertel": 2
+   },
+   {
+    "nr": "15",
+    "pts": 2,
+    "stand": 25,
+    "viertel": 2
+   },
+   {
+    "nr": "12",
+    "pts": 2,
+    "stand": 27,
+    "viertel": 2
+   },
+   {
+    "nr": "3",
+    "pts": 2,
+    "stand": 29,
+    "viertel": 2
+   },
+   {
+    "nr": "6",
+    "pts": 2,
+    "stand": 31,
+    "viertel": 2
+   },
+   {
+    "nr": "6",
+    "pts": 3,
+    "stand": 34,
+    "viertel": 3
+   },
+   {
+    "nr": "12",
+    "pts": 2,
+    "stand": 36,
+    "viertel": 3
+   },
+   {
+    "nr": "12",
+    "pts": 2,
+    "stand": 38,
+    "viertel": 3
+   },
+   {
+    "nr": "6",
+    "pts": 3,
+    "stand": 41,
+    "viertel": 3
+   },
+   {
+    "nr": "21",
+    "pts": 1,
+    "stand": 42,
+    "viertel": 3
+   },
+   {
+    "nr": "21",
+    "pts": 1,
+    "stand": 43,
+    "viertel": 3
+   },
+   {
+    "nr": "21",
+    "pts": 2,
+    "stand": 45,
+    "viertel": 3
+   },
+   {
+    "nr": "21",
+    "pts": 2,
+    "stand": 47,
+    "viertel": 3
+   },
+   {
+    "nr": "12",
+    "pts": 2,
+    "stand": 49,
+    "viertel": 4
+   },
+   {
+    "nr": "12",
+    "pts": 0,
+    "stand": 49,
+    "viertel": 4
+   },
+   {
+    "nr": "12",
+    "pts": 1,
+    "stand": 50,
+    "viertel": 4
+   },
+   {
+    "nr": "6",
+    "pts": 2,
+    "stand": 52,
+    "viertel": 4
+   },
+   {
+    "nr": "6",
+    "pts": 2,
+    "stand": 54,
+    "viertel": 4
+   },
+   {
+    "nr": "6",
+    "pts": 2,
+    "stand": 56,
+    "viertel": 4
+   }
+  ]
+ }
+}
