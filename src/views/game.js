@@ -18,7 +18,7 @@ export async function renderGame(root, id) {
   }
 
   // ---- Speichern (gebuendelt) ------------------------------------------------
-  let pending = {}, timer = null;
+  let pending = {}, timer = null, gone = false, warned = false;
   const saveState = h('span', { class: 'badge' }, 'Gespeichert');
   async function flush() {
     clearTimeout(timer); timer = null;
@@ -32,12 +32,14 @@ export async function renderGame(root, id) {
     } catch (err) {
       saveState.textContent = 'Nicht gespeichert';
       saveState.className = 'badge bad';
+      if (err.missing) { gone = true; pending = {}; if (!warned) { warned = true; toast(err.message, 'err'); } return; }
       toast(err.message, 'err');
       Object.assign(pending, patch);
     }
   }
   function save(patch, now = false) {
     Object.assign(game, patch);
+    if (gone) return;
     Object.assign(pending, patch);
     saveState.textContent = 'Ungespeichert';
     clearTimeout(timer);
@@ -205,6 +207,7 @@ export async function renderGame(root, id) {
     saveState,
     h('button', { class: 'btn sm ghost danger', onClick: async () => {
       if (!confirm(`Spiel „${game.heim} – ${game.gast}“ wirklich löschen? Das Video bleibt auf deinem Rechner.`)) return;
+      gone = true; clearTimeout(timer); pending = {};
       await store.db.remove(game.id); location.hash = '#/';
     } }, icon('trash'), 'Löschen'));
 

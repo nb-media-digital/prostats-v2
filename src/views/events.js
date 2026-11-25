@@ -1,6 +1,6 @@
 // Schritt 4: Koerbe aus Video und Bericht zusammenfuehren, durchklicken, korrigieren, exportieren.
 import { h, clear, toast, fmtTime, download } from '../ui/dom.js';
-import { scoreChanges } from '../core/timeline.js';
+import { scoreChanges, smoothSamples } from '../core/timeline.js';
 import { matchEvents, pointsByPlayer } from '../core/match.js';
 
 const STATUS = { ok: ['ok', 'ok'], pruefen: ['prüfen', 'warn'], geschaetzt: ['geschätzt', ''] };
@@ -23,11 +23,22 @@ export function eventsPanel(ctx) {
     return r.teams[tk].spieler;
   };
 
+  function allowedFromReport() {
+    const r = game.report;
+    if (!r?.teams) return {};
+    const stands = (tk) => (r.teams[tk]?.events || []).filter((e) => !e.missed && Number.isFinite(e.stand)).map((e) => e.stand);
+    const [h, a] = game.report_swap ? ['B', 'A'] : ['A', 'B'];
+    const allowedHome = stands(h), allowedAway = stands(a);
+    return allowedHome.length && allowedAway.length ? { allowedHome, allowedAway } : {};
+  }
+
   function runMatch() {
     if (!game.scan?.samples?.length) return toast('Bitte zuerst das Video scannen.', 'err');
     if (game.events?.some((e) => e.edited) && !confirm('Neu abgleichen überschreibt deine Korrekturen. Fortfahren?')) return;
-    const changes = scoreChanges(game.scan.samples);
-    const rows = matchEvents({ changes, report: game.report || null, swap: !!game.report_swap, samples: game.scan.samples });
+    // Mit Spielbericht: nur Staende, die es laut Bericht wirklich gab, sind moeglich
+    const opts = allowedFromReport();
+    const changes = scoreChanges(game.scan.samples, opts);
+    const rows = matchEvents({ changes, report: game.report || null, swap: !!game.report_swap, samples: smoothSamples(game.scan.samples, opts) });
     ctx.save({ events: rows }, true);
     ctx.refreshTabs();
     selected = null;
