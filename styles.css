@@ -137,3 +137,13 @@ tr.ignored td { opacity: 0.4; text-decoration: line-through; }
   .workspace, .page, .topbar, .game-head { padding-left: 14px; padding-right: 14px; }
   .sliders, .fields { grid-template-columns: 1fr; }
 }
+
+/* 20-Stellen-Check */
+.check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+.check-item { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 8px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line); color: var(--text); cursor: pointer; text-align: left; font: inherit; }
+.check-item.good { border-color: rgba(110, 231, 183, 0.45); }
+.check-item.bad { border-color: rgba(245, 185, 74, 0.7); }
+.check-item .thumbs { display: flex; gap: 4px; }
+.check-item .thumbs canvas { border-radius: 4px; image-rendering: pixelated; }
+.warn-text { color: var(--warn); }
+details summary { cursor: pointer; }

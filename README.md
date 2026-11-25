@@ -10,7 +10,7 @@ Spielvideo rein, Anzeigetafel auslesen, mit dem TeamSL-Spielbericht abgleichen. 
 
 1. **Neues Spiel** anlegen (Heim, Gast, Datum, Halle).
 2. **Video** reinziehen.
-3. **Tafel**: Spule zu einer Stelle, an der die Anzeigetafel gut zu sehen ist. Ziehe je einen Rahmen um die Punkte Heim, die Punkte Gast und optional um Spieluhr und Viertel. Prüfe in der Vorschau, ob die Zahl richtig erkannt wird. Speichere das als **Hallen-Vorlage**, dann musst du es in derselben Halle nicht noch einmal machen.
+3. **Tafel**: Spule zu einer Stelle, an der die Anzeigetafel gut zu sehen ist. Ziehe je einen Rahmen um die Punkte Heim, die Punkte Gast und optional um Spieluhr und Viertel (gern mit etwas Rand). Wie viele Ziffern leuchten, Helligkeit, Farbe und Neigung erkennt die App selbst: Sie probiert 64 Einstellungen durch und nimmt die sicherste. Dann **20 Stellen prüfen** drücken: Die App liest die Tafel quer durchs Video und übernimmt die zuverlässigste Einstellung. Liest sie irgendwo falsch, dorthin springen, bei „Richtig ist“ den echten Wert eintragen und **Merken**. So lernt sie die Ziffern dieser Tafel. Speichere alles als **Hallen-Vorlage**, dann ist es beim nächsten Spiel in derselben Halle schon da.
 4. **Scan**: auf „Start“ drücken. Die App liest die Tafel ein- bis zweimal pro Sekunde. Ein 2-Stunden-Video dauert je nach Rechner etwa 10–30 Minuten. Du kannst pausieren und später weitermachen.
 5. **Spielbericht**: das TeamSL-PDF hochladen. Das ist optional, ohne Bericht fehlen nur die Namen.
 6. **Körbe**: auf „Abgleichen“ drücken. Gelb markierte Einträge kurz prüfen und als JSON oder CSV exportieren.
@@ -69,7 +69,7 @@ Bei jedem Push auf `main` geht die neue Version automatisch online.
 ```
 index.html, styles.css     Oberfläche
 src/core/                  Logik ohne Oberfläche (testbar mit Node)
-  sevenseg.js              7-Segment-Leser
+  digits.js                Ziffern-Erkennung: findet Ziffern selbst, probiert 64 Einstellungen, lernt aus Korrekturen
   timeline.js              Spielstand-Verlauf glätten, Fehllesungen filtern
   report-parse.js          TeamSL-Spielbericht auslesen (Port von spielbericht.py)
   pdf-words.js             PDF → Wörter mit Position (pdf.js)
@@ -77,7 +77,8 @@ src/core/                  Logik ohne Oberfläche (testbar mit Node)
 src/views/                 Bildschirme und Panels
 src/store.js               Speichern: lokal oder Supabase
 supabase/schema.sql        Tabellen und Zugriffsregeln
-tests/                     node tests/sevenseg.test.mjs, node tests/match.test.mjs tests/fixtures/words.json
+tests/                     node tests/real.test.mjs (echte Hallen-Ausschnitte), node tests/synth.test.mjs,
+                           node tests/match.test.mjs tests/fixtures/words.json
 ```
 
 Bibliotheken (supabase-js, pdf.js) werden zur Laufzeit von einem CDN geladen. Deshalb gibt es kein `npm install`.
