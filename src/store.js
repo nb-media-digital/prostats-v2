@@ -126,7 +126,9 @@ const cloud = {
   async update(id, patch, full) {
     const body = { ...patch, updated_at: new Date().toISOString() };
     if (full) body.progress = progressOf({ ...full, ...patch });
-    return q((await sb()).from('games').update(body).eq('id', id).select('id,updated_at').single());
+    const rows = await q((await sb()).from('games').update(body).eq('id', id).select('id,updated_at'));
+    if (!rows?.length) { const e = new Error('Dieses Spiel gibt es nicht mehr (gelöscht oder abgemeldet). Bitte neu laden.'); e.missing = true; throw e; }
+    return rows[0];
   },
   async remove(id) { return q((await sb()).from('games').delete().eq('id', id)); },
   async listPresets() { return q((await sb()).from('hall_presets').select('*').order('name')); },
