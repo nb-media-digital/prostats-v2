@@ -1,0 +1,141 @@
+// Speichern und Login. Mit Supabase-Konfiguration: Cloud. Ohne: lokal im Browser.
+// Videos werden NIE hochgeladen, gespeichert werden nur Name, Groesse und Ergebnisse.
+
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
+
+export const remote = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
+
+let sbPromise = null;
+function sb() {
+  if (!sbPromise) {
+    sbPromise = import('https://esm.sh/@supabase/supabase-js@2').then(({ createClient }) =>
+      createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, { auth: { persistSession: true, autoRefreshToken: true } }));
+  }
+  return sbPromise;
+}
+
+// ---- Login -------------------------------------------------------------------
+
+export async function getSession() {
+  if (!remote) return { user: { email: 'Lokal' } };
+  const { data } = await (await sb()).auth.getSession();
+  return data.session;
+}
+
+export async function onAuthChange(cb) {
+  if (!remote) return;
+  (await sb()).auth.onAuthStateChange((event) => {
+    if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') cb(event);
+  });
+}
+
+export async function signIn(email, password) {
+  const { error } = await (await sb()).auth.signInWithPassword({ email, password });
+  if (error) throw error;
+}
+
+export async function signUp(email, password) {
+  const { data, error } = await (await sb()).auth.signUp({ email, password, options: { emailRedirectTo: location.origin } });
+  if (error) throw error;
+  return data;
+}
+
+export async function resetPassword(email) {
+  const { error } = await (await sb()).auth.resetPasswordForEmail(email, { redirectTo: location.origin });
+  if (error) throw error;
+}
+
+export async function signOut() {
+  if (remote) await (await sb()).auth.signOut();
+}
+
+// ---- Fortschritt (fuer die Spieleliste) -----------------------------------
+
+export function progressOf(g) {
+  const f = g.calibration?.fields || {};
+  return {
+    video: Boolean(g.video_name),
+    calib: Boolean(f.home && f.away),
+    scan: g.scan?.samples?.length || 0,
+    report: Boolean(g.report),
+    events: Array.isArray(g.events) ? g.events.length : 0,
+  };
+}
+
+// ---- Lokaler Speicher -------------------------------------------------------
+
+const LS_GAMES = 'ps2:games', LS_PRESETS = 'ps2:presets';
+const readLS = (k) => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
+const writeLS = (k, v) => {
+  try { localStorage.setItem(k, JSON.stringify(v)); }
+  catch { throw new Error('Browser-Speicher voll. Bitte alte Spiele exportieren und loeschen oder Supabase verbinden.'); }
+};
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
+const LIST_FIELDS = ['id', 'datum', 'heim', 'gast', 'halle', 'video_name', 'progress', 'updated_at'];
+
+const local = {
+  async list() {
+    return readLS(LS_GAMES).map((g) => Object.fromEntries(LIST_FIELDS.map((k) => [k, g[k]])))
+      .sort((a, b) => (b.datum || '').localeCompare(a.datum || ''));
+  },
+  async get(id) { return readLS(LS_GAMES).find((g) => g.id === id) || null; },
+  async create(data) {
+    const g = { id: uid(), created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...data };
+    g.progress = progressOf(g);
+    writeLS(LS_GAMES, [...readLS(LS_GAMES), g]);
+    return g;
+  },
+  async update(id, patch) {
+    const all = readLS(LS_GAMES);
+    const i = all.findIndex((g) => g.id === id);
+    if (i < 0) throw new Error('Spiel nicht gefunden');
+    all[i] = { ...all[i], ...patch, updated_at: new Date().toISOString() };
+    all[i].progress = progressOf(all[i]);
+    writeLS(LS_GAMES, all);
+    return all[i];
+  },
+  async remove(id) { writeLS(LS_GAMES, readLS(LS_GAMES).filter((g) => g.id !== id)); },
+  async listPresets() { return readLS(LS_PRESETS); },
+  async savePreset(name, calibration) {
+    const p = { id: uid(), name, calibration, created_at: new Date().toISOString() };
+    writeLS(LS_PRESETS, [...readLS(LS_PRESETS).filter((x) => x.name !== name), p]);
+    return p;
+  },
+  async removePreset(id) { writeLS(LS_PRESETS, readLS(LS_PRESETS).filter((p) => p.id !== id)); },
+};
+
+// ---- Supabase -----------------------------------------------------------------
+
+async function q(promise) {
+  const { data, error } = await promise;
+  if (error) throw new Error(error.message);
+  return data;
+}
+
+const cloud = {
+  async list() {
+    return q((await sb()).from('games').select(LIST_FIELDS.join(',')).order('datum', { ascending: false }));
+  },
+  async get(id) { return q((await sb()).from('games').select('*').eq('id', id).maybeSingle()); },
+  async create(data) {
+    const g = { ...data };
+    if (!g.datum) g.datum = null;
+    g.progress = progressOf(g);
+    return q((await sb()).from('games').insert(g).select('*').single());
+  },
+  async update(id, patch, full) {
+    const body = { ...patch, updated_at: new Date().toISOString() };
+    if (full) body.progress = progressOf({ ...full, ...patch });
+    return q((await sb()).from('games').update(body).eq('id', id).select('id,updated_at').single());
+  },
+  async remove(id) { return q((await sb()).from('games').delete().eq('id', id)); },
+  async listPresets() { return q((await sb()).from('hall_presets').select('*').order('name')); },
+  async savePreset(name, calibration) {
+    const c = await sb();
+    await q(c.from('hall_presets').delete().eq('name', name));
+    return q(c.from('hall_presets').insert({ name, calibration }).select('*').single());
+  },
+  async removePreset(id) { return q((await sb()).from('hall_presets').delete().eq('id', id)); },
+};
+
+export const db = remote ? cloud : local;
