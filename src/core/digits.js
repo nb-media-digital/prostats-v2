@@ -403,9 +403,46 @@ export function recognize(img, opts = {}) {
     if (!found.groups.length) continue;
     // Ziffern, die am Seitenrand abgeschnitten sind, sind meist Rahmen oder Wand: Variante ohne sie mitpruefen
     const inner = found.groups.filter((gr) => gr.x0 > 0 && gr.x1 < w);
-    const options = inner.length && inner.length < found.groups.length ? [found.groups, inner] : [found.groups];
+    // Farbe je Gruppe: alle Ziffern einer Tafel leuchten gleich. Andersfarbige Stuecke (Wand, Werbung) sind Stoerung.
+    const colorOf = (gr) => {
+      let r = 0, g2 = 0, b = 0, n = 0;
+      for (let y = gr.y0; y < gr.y1; y++) for (let x = gr.x0; x < gr.x1; x++) {
+        if (!bin[y * w + x]) continue;
+        const i = (y * w + x) * 4; r += img.data[i]; g2 += img.data[i + 1]; b += img.data[i + 2]; n++;
+      }
+      const sum = r + g2 + b || 1;
+      return { cr: r / sum, cg: g2 / sum, br: sum / (3 * (n || 1)) };
+    };
+    const cols = found.groups.map(colorOf);
+    const odd = new Set();
+    if (found.groups.length >= 2) {
+      found.groups.forEach((gr, i) => {
+        const others = cols.filter((_, j) => j !== i);
+        const mr = others.reduce((a, c) => a + c.cr, 0) / others.length, mg = others.reduce((a, c) => a + c.cg, 0) / others.length;
+        const mb = others.reduce((a, c) => a + c.br, 0) / others.length;
+        const dist = Math.hypot(cols[i].cr - mr, cols[i].cg - mg) * 4 + Math.abs(cols[i].br - mb) / 255;
+        if (dist > 0.45) odd.add(gr);
+      });
+    }
+    const options = [found.groups];
+    if (inner.length && inner.length < found.groups.length) options.push(inner);
+    const sameColor = found.groups.filter((gr) => !odd.has(gr));
+    if (sameColor.length && sameColor.length < found.groups.length) options.push(sameColor);
     for (const groups of options) {
-    const edgePenalty = groups.length - groups.filter((gr) => gr.x0 > 0 && gr.x1 < w).length;
+    const oddPenalty = groups.filter((gr) => odd.has(gr)).length;
+    // Strafe nur fuer Randstuecke, die nicht wie die anderen Ziffern aussehen (andere Hoehe/Lage).
+    // Eine echte Ziffer, die nur knapp am Boxrand klebt (z. B. die fuehrende 1), bleibt ohne Strafe.
+    const innerG = groups.filter((gr) => gr.x0 > 0 && gr.x1 < w);
+    const medH = innerG.length ? innerG.map((gr) => gr.y1 - gr.y0).sort((a, b) => a - b)[Math.floor(innerG.length / 2)] : 0;
+    const medC = innerG.length ? innerG.map((gr) => (gr.y0 + gr.y1) / 2).sort((a, b) => a - b)[Math.floor(innerG.length / 2)] : 0;
+    const edgePenalty = groups.filter((gr) => {
+      if (gr.x0 > 0 && gr.x1 < w) return false;
+      const borders = (gr.x0 <= 0) + (gr.x1 >= w) + (gr.y0 <= 0) + (gr.y1 >= h);
+      if (borders >= 3) return true;                       // Klumpen, der die ganze Box fuellt
+      if (!medH) return groups.length > 1 && (gr.y1 - gr.y0) < 0.8 * Math.max(...groups.map((x) => x.y1 - x.y0));
+      const hr = (gr.y1 - gr.y0) / medH, off = Math.abs((gr.y0 + gr.y1) / 2 - medC) / h;
+      return hr < 0.8 || hr > 1.2 || off > 0.12;
+    }).length;
     const digits = groups.map((gr) => classify(bin, w, gr, opts.samples));
     const unknown = digits.filter((d) => d.ch === '?').length;
     const meanScore = digits.reduce((s, d) => s + d.score, 0) / digits.length;
@@ -420,7 +457,7 @@ export function recognize(img, opts = {}) {
       if (groups.some((gr) => x >= gr.x0 && x < gr.x1 && y >= gr.y0 && y < gr.y1)) inBox += val;
     }
     const coverage = sig ? inBox / sig : 0;
-    let total = meanScore + meanConf - unknown * 0.4 - found.noise * 0.25 - edgePenalty * 0.12 + coverage * 0.25;
+    let total = meanScore + meanConf - unknown * 0.4 - found.noise * 0.25 - edgePenalty * 0.12 - oddPenalty * 0.15 + coverage * 0.25;
     if (fg > 0.6) total -= 0.3;                       // eher Hintergrund erwischt
     if (vi === opts.prefer) total += 0.02;            // Bewaehrtes leicht bevorzugen
     if (opts.debug) opts.debug.push({ vi, v: `${v.ch}/${v.inv ? 'dunkel' : 'hell'}/${v.th}/${v.cl ? 'zu' : 'offen'}`, text: digits.map((d) => d.ch).join(''), total: +total.toFixed(3), cov: +coverage.toFixed(2), score: +meanScore.toFixed(2), boxes: digits.map((d) => `${d.box.x1 - d.box.x0}x${d.box.y1 - d.box.y0}@${d.box.x0}`).join(' '), bin });
