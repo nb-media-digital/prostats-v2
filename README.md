@@ -70,14 +70,15 @@ Bei jedem Push auf `main` geht die neue Version automatisch online.
 index.html, styles.css     Oberfläche
 src/core/                  Logik ohne Oberfläche (testbar mit Node)
   digits.js                Ziffern-Erkennung: findet Ziffern selbst, probiert 64 Einstellungen, lernt aus Korrekturen
-  timeline.js              Spielstand-Verlauf glätten, Fehllesungen filtern
+  timeline.js              Verlauf prüfen: Punkte steigen nur, Uhr läuft nur rückwärts; vergleicht jedes Bild
+                           mit denen davor und danach (Viterbi), kennt typische Lesefehler (14 -> 4, 8/0, 9/5)
   report-parse.js          TeamSL-Spielbericht auslesen (Port von spielbericht.py)
   pdf-words.js             PDF → Wörter mit Position (pdf.js)
   match.js                 Video-Körbe mit Bericht-Körben verknüpfen
 src/views/                 Bildschirme und Panels
 src/store.js               Speichern: lokal oder Supabase
 supabase/schema.sql        Tabellen und Zugriffsregeln
-tests/                     node tests/real.test.mjs (echte Hallen-Ausschnitte), node tests/synth.test.mjs,
+tests/                     node tests/real.test.mjs (echte Hallen-Ausschnitte), node tests/synth.test.mjs, node tests/timeline.test.mjs,
                            node tests/match.test.mjs tests/fixtures/words.json
 ```
 
