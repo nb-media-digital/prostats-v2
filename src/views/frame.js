@@ -1,11 +1,11 @@
 // Bildausschnitte aus dem Video holen und die Anzeigetafel lesen.
-import { readDigits } from '../core/sevenseg.js';
+import { recognize, addSamples, formatClock } from '../core/digits.js';
 
 export const FIELD_DEFS = {
-  home: { label: 'Heim-Punkte', color: '#6EE7B7', defaults: { digits: 2 }, required: true },
-  away: { label: 'Gast-Punkte', color: '#7CC4FF', defaults: { digits: 2 }, required: true },
-  clock: { label: 'Spieluhr', color: '#F5B94A', defaults: { digits: 4, colon: true }, required: false },
-  period: { label: 'Viertel', color: '#C3A6FF', defaults: { digits: 1 }, required: false },
+  home: { label: 'Heim-Punkte', color: '#6EE7B7', maxDigits: 3, required: true },
+  away: { label: 'Gast-Punkte', color: '#7CC4FF', maxDigits: 3, required: true },
+  clock: { label: 'Spieluhr', color: '#F5B94A', maxDigits: 4, clock: true, required: false },
+  period: { label: 'Viertel', color: '#C3A6FF', maxDigits: 1, required: false },
 };
 
 /** Wo das Videobild im Element liegt (wegen object-fit: contain). */
@@ -27,26 +27,74 @@ export function grab(video, f, height = 64) {
   const sx = f.x * vw, sy = f.y * vh, sw = Math.max(2, f.w * vw), sh = Math.max(2, f.h * vh);
   const w = Math.max(8, Math.round((sw / sh) * height));
   work.width = w; work.height = height;
+  wctx.imageSmoothingQuality = 'high';
   wctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, height);
   return wctx.getImageData(0, 0, w, height);
 }
 
-export function readField(video, f) {
-  const img = grab(video, f);
-  if (!img) return { img: null, res: null };
-  return { img, res: readDigits(img, f.params) };
+export function optsFor(key, f, extra = {}) {
+  const def = FIELD_DEFS[key];
+  return { maxDigits: f.maxDigits || def.maxDigits, clock: !!def.clock, samples: f.samples, prefer: f.prefer, ...extra };
 }
 
-/** Alle gesetzten Felder lesen: [heim, gast, uhr-text, viertel] */
-export function readAll(video, fields) {
-  const val = (k) => (fields[k] ? readField(video, fields[k]).res : null);
-  const home = val('home'), away = val('away'), clock = val('clock'), period = val('period');
-  return [
-    home?.value ?? null,
-    away?.value ?? null,
-    clock?.ok ? clock.text : null,
-    period?.value ?? null,
-  ];
+/** Ein Feld lesen. fast = erst die bewaehrte Einstellung probieren (beim Scannen). */
+export function readField(video, key, f, extra = {}) {
+  const img = grab(video, f);
+  if (!img) return { img: null, res: null };
+  return { img, res: recognize(img, optsFor(key, f, extra)) };
+}
+
+export function shownValue(key, res) {
+  if (!res || !res.text) return null;
+  if (FIELD_DEFS[key].clock) return formatClock(res.text);
+  return res.ok ? res.text : null;
+}
+
+/**
+ * Leser fuer den Scan: merkt sich, welche Einstellung je Feld am besten funktioniert,
+ * und lernt aus sicheren, stabilen Ablesungen dazu (neue Beispiele fuer jede Ziffer).
+ */
+export function createReader(fields, { learn = true } = {}) {
+  const state = {};
+  const keys = Object.keys(FIELD_DEFS).filter((k) => fields[k]);
+  for (const k of keys) state[k] = { last: null, streak: 0, wins: {}, learned: new Set() };
+  let dirty = false;
+
+  function read(video) {
+    const out = {};
+    for (const k of keys) {
+      const f = fields[k];
+      const { res } = readField(video, k, f, { fast: true });
+      const st = state[k];
+      if (res?.variant != null) {
+        st.wins[res.variant] = (st.wins[res.variant] || 0) + 1;
+        // Wenn eine andere Einstellung immer wieder besser ist: umstellen
+        if (res.variant !== f.prefer && st.wins[res.variant] >= 8 && st.wins[res.variant] > 2 * (st.wins[f.prefer] || 0)) {
+          f.prefer = res.variant; st.wins = {}; dirty = true;
+        }
+      }
+      const val = res?.ok || (FIELD_DEFS[k].clock && res?.text) ? res.text : null;
+      if (val !== null && val === st.last) st.streak++; else st.streak = val !== null ? 1 : 0;
+      st.last = val;
+      // Dreimal hintereinander sicher derselbe Wert: Ziffern als Beispiel lernen
+      // (nur, wenn die Segment-Erkennung das selbst so gelesen hat, damit sich keine Fehler hochschaukeln)
+      if (learn && val !== null && st.streak === 3 && res.conf >= 0.75 && !st.learned.has(val) && !FIELD_DEFS[k].clock && !res.digits.some((d) => d.learned)) {
+        f.samples = addSamples(f.samples, res.digits, val, 6);
+        st.learned.add(val); dirty = true;
+      }
+      out[k] = res;
+    }
+    return {
+      row: [
+        out.home?.ok ? out.home.value : null,
+        out.away?.ok ? out.away.value : null,
+        out.clock?.text ? out.clock.text : null,
+        out.period?.ok ? out.period.value : null,
+      ],
+      res: out,
+    };
+  }
+  return { read, takeDirty: () => { const d = dirty; dirty = false; return d; } };
 }
 
 /** Video an eine Stelle setzen und warten, bis das Bild da ist. */

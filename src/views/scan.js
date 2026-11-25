@@ -1,7 +1,7 @@
 // Schritt 2: Das ganze Video durchgehen und die Anzeigetafel in festen Abstaenden ablesen.
 // Laeuft lokal im Browser auf einer zweiten, unsichtbaren Kopie des Videos.
 import { h, clear, toast, fmtTime, parseTime } from '../ui/dom.js';
-import { readAll, seekTo } from './frame.js';
+import { createReader, seekTo } from './frame.js';
 import { scoreChanges } from '../core/timeline.js';
 
 export function scanPanel(ctx) {
@@ -59,23 +59,25 @@ export function scanPanel(ctx) {
     scanVideo.muted = true; scanVideo.preload = 'auto'; scanVideo.src = ctx.url;
     await new Promise((res, rej) => { scanVideo.onloadeddata = res; scanVideo.onerror = () => rej(new Error('Video nicht lesbar')); });
 
-    const fields = game.calibration.fields;
+    // Arbeitskopie der Felder: der Leser stellt sich unterwegs selbst nach und lernt neue Beispiele
+    const calibration = structuredClone(game.calibration);
+    const reader = createReader(calibration.fields);
     const t0 = performance.now(), startT = t;
     let lastSave = performance.now();
     try {
       for (; t <= to + 1e-6; t += step) {
         if (stopFlag) break;
         await seekTo(scanVideo, t);
-        const r = readAll(scanVideo, fields);
+        const { row: r } = reader.read(scanVideo);
         samples.push([Math.round(t * 100) / 100, ...r]);
         const done = (t - from) / (to - from || 1);
         bar.style.width = `${Math.min(100, done * 100).toFixed(1)}%`;
         const rate = (t - startT) / ((performance.now() - t0) / 1000);          // Videosekunden pro Sekunde
         const eta = rate > 0 ? (to - t) / rate : 0;
         status.textContent = `${fmtTime(t)} von ${fmtTime(to)} · noch ca. ${fmtTime(eta)} · ${rate.toFixed(1)}× Echtzeit`;
-        live.textContent = `Gelesen: Heim ${r[0] ?? '?'} · Gast ${r[1] ?? '?'}${r[2] ? ` · Uhr ${r[2]}` : ''}`;
+        live.textContent = `Gelesen: Heim ${r[0] ?? '?'} · Gast ${r[1] ?? '?'}${r[2] ? ` · Uhr ${r[2].slice(0, -2)}:${r[2].slice(-2)}` : ''}`;
         if (performance.now() - lastSave > 15000) {           // Zwischenstand sichern
-          ctx.save({ scan: { step, from, to, samples, doneUntil: t } });
+          ctx.save({ scan: { step, from, to, samples, doneUntil: t }, ...(reader.takeDirty() ? { calibration: structuredClone(calibration) } : {}) });
           lastSave = performance.now();
           renderResult();
         }
@@ -84,7 +86,7 @@ export function scanPanel(ctx) {
       toast(`Scan unterbrochen: ${err.message}`, 'err');
     }
     const doneUntil = Math.min(t - step, to);
-    ctx.save({ scan: { step, from, to, samples, doneUntil, finished: doneUntil >= to - step } }, true);
+    ctx.save({ scan: { step, from, to, samples, doneUntil, finished: doneUntil >= to - step }, ...(reader.takeDirty() ? { calibration: structuredClone(calibration) } : {}) }, true);
     running = false; scanVideo.removeAttribute('src'); scanVideo = null;
     updateButtons(); renderResult(); ctx.refreshTabs();
     toast(stopFlag ? 'Scan pausiert und gesichert.' : 'Scan fertig.', 'ok');
@@ -112,7 +114,7 @@ export function scanPanel(ctx) {
       h('div', { class: 'stat' }, h('div', { class: 'v' }, `${last('home') ?? '–'}:${last('away') ?? '–'}`), h('div', { class: 'l' }, 'Letzter Stand')),
       h('div', { class: 'stat' }, h('div', { class: 'v' }, `${ch.home.changes.length + ch.away.changes.length}`), h('div', { class: 'l' }, 'Stand-Änderungen')),
       h('div', { class: 'stat' }, h('div', { class: 'v' }, `${Math.round(readable * 100)} %`), h('div', { class: 'l' }, 'Lesbar')));
-    if (readable < 0.6) stats.append(h('p', { class: 'hint', style: { gridColumn: '1 / -1', color: 'var(--warn)' } }, 'Viele Ablesungen sind unlesbar. Prüfe unter „Anzeigetafel“ die Boxen und Regler an mehreren Stellen im Video.'));
+    if (readable < 0.6) stats.append(h('p', { class: 'hint', style: { gridColumn: '1 / -1', color: 'var(--warn)' } }, 'Viele Ablesungen sind unlesbar. Mach unter „Anzeigetafel“ den 20-Stellen-Check und bring der Erkennung falsch gelesene Stellen bei.'));
     drawChart(ch);
   }
 
