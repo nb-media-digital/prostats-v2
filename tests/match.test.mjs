@@ -32,7 +32,9 @@ for (let t = 0; t <= end; t += 1) {
   samples.push([t, h, a, null, null]);
 }
 
-const changes = scoreChanges(samples);
+// wie in der App: mit Spielbericht sind nur Staende moeglich, die es laut Bericht gab
+const stands = (tk) => report.teams[tk].events.filter((e) => !e.missed).map((e) => e.stand);
+const changes = process.argv.includes('--ohne-bericht') ? scoreChanges(samples) : scoreChanges(samples, { allowedHome: stands('A'), allowedAway: stands('B') });
 const rows = matchEvents({ changes, report, samples });
 let ok = 0, bad = 0, maxDt = 0;
 for (const x of truth) {

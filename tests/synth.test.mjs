@@ -77,7 +77,7 @@ const COLORS = [ // [Kern, Glow, Hintergrund]
 ];
 
 const N = Number(process.argv[3] || 300);
-let ok = 0, single = 0, singleOk = 0, ms = 0;
+let ok = 0, single = 0, singleOk = 0, ms = 0, tightN = 0, tightOk = 0;
 const fails = [];
 for (let n = 0; n < N; n++) {
   const value = rnd() < 0.3 ? Math.floor(rnd() * 10) : Math.floor(rnd() * 100);
@@ -86,8 +86,10 @@ for (let n = 0; n < N; n++) {
   const H = 64, digitH = H * (0.6 + rnd() * 0.3), dw = digitH * 0.55;
   const W = Math.round(2 * dw * 1.3 + H * (0.2 + rnd() * 0.4));
   // eine Stelle: rechtsbuendig an der Zehnerstelle frei, wie bei echten Tafeln
-  const x0 = text.length === 1 ? W - dw * 1.15 - H * 0.12 : (W - (dw * 2.3)) / 2;
-  const opts = { text, W, H, color, bg, glow, skew: pick([0, 0.06, 0.1, 0.15]), thick: 0.12 + rnd() * 0.12, blur: pick([0, 1, 2, 3]), lowres: pick([1, 1.5, 2.5, 3.5, 4.5]), digitH, x0, clutter: rnd() < 0.3, gap: pick([0, 0.02, 0.04]) };
+  // manchmal eng gezogene Box: die erste Ziffer klebt am linken Rand
+  const tight = text.length === 2 && rnd() < 0.2;
+  const x0 = text.length === 1 ? W - dw * 1.15 - H * 0.12 : tight ? 0 : (W - (dw * 2.3)) / 2;
+  const opts = { text, W, H, color, bg, glow, skew: pick([0, 0.06, 0.1, 0.15]), thick: 0.12 + rnd() * 0.12, blur: pick([0, 1, 2, 3]), lowres: pick([1, 1.5, 2.5, 3.5, 4.5]), digitH, x0, clutter: !tight && rnd() < 0.3, gap: pick([0, 0.02, 0.04]) };
   const img = render(opts);
   const t0 = performance.now();
   const debug = process.env.DBG ? [] : undefined;
@@ -101,8 +103,9 @@ for (let n = 0; n < N; n++) {
     for (const d of debug.sort((a, b) => b.total - a.total).slice(0, 4)) console.log('  ', d.v, d.text, d.total, d.boxes);
     for (let y = 0; y < img.height; y += 3) { let row = ''; for (let x = 0; x < img.width; x++) { const v = img.data[(y * img.width + x) * 4 + 1]; row += v > 170 ? '#' : v > 90 ? '+' : v > 45 ? '.' : ' '; } console.log(row); }
   }
-  if (!hit && fails.length < 12) fails.push(`${text} -> "${r.text}" (blur ${opts.blur}, lowres ${opts.lowres}, skew ${opts.skew}, clutter ${opts.clutter})`);
+  if (tight) { tightN++; if (hit) tightOk++; }
+  if (!hit && fails.length < 12) fails.push(`${text} -> "${r.text}" (${tight ? 'eng, ' : ''}blur ${opts.blur}, lowres ${opts.lowres}, skew ${opts.skew}, clutter ${opts.clutter})`);
 }
-console.log(`Synthetisch: ${ok}/${N} richtig (${(100 * ok / N).toFixed(1)} %), davon einstellig ${singleOk}/${single}, im Schnitt ${(ms / N).toFixed(0)} ms je Lesung`);
+console.log(`Synthetisch: ${ok}/${N} richtig (${(100 * ok / N).toFixed(1)} %), davon einstellig ${singleOk}/${single}, eng gezogen ${tightOk}/${tightN}, im Schnitt ${(ms / N).toFixed(0)} ms je Lesung`);
 console.log(fails.join('\n'));
 if (ok / N < 0.9) process.exitCode = 1;
