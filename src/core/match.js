@@ -2,7 +2,7 @@
 // Zuordnung ueber den Spielstand: Tafel "Heim 12 -> 14" + Bericht "Heim erreicht 14 durch Nr. 7".
 
 import { nearest } from './timeline.js';
-import { formatClock } from './sevenseg.js';
+import { formatClock } from './digits.js';
 
 function matchSide(side, series, events) {
   const rows = [];
