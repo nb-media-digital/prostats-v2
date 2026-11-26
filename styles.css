@@ -157,3 +157,24 @@ details summary { cursor: pointer; }
 .track-strip { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 6px; z-index: 3; pointer-events: none; }
 .track-strip .track { display: flex; flex-direction: column; align-items: center; gap: 2px; background: rgba(10,14,13,0.75); border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
 .stage .track-strip video { position: static; inset: auto; width: 140px; height: auto; border-radius: 4px; display: block; object-fit: contain; }
+
+/* Aktuelle Videostelle im Scan: Stand, Uhr, Viertel, Teamfouls */
+.now-box { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 8px; }
+.now-item { background: var(--panel2); border-radius: 10px; padding: 6px 10px; min-width: 84px; }
+.now-item .l { font-size: 11px; color: var(--muted); }
+.now-item .v { font-family: var(--display); font-size: 18px; font-weight: 600; }
+.foul.bonus { color: #F06060; }
+
+/* Boxscore */
+.table-wrap.box tr.starter td { background: rgba(255,255,255,0.025); }
+.table-wrap.box tr.total td { border-top: 1px solid var(--line); font-weight: 600; }
+.table-wrap.box tbody tr:not(.total):hover td { background: rgba(110,231,183,0.07); }
+td.pos { color: #6EE7B7; }
+td.neg { color: #F08A9C; }
+td.warn-text { color: var(--warn); font-weight: 600; }
+
+/* Highlights */
+.hl-list { max-height: 320px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; }
+.hl-item { display: grid; grid-template-columns: 36px 84px 1fr auto; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.hl-item:last-child { border-bottom: 0; }
+.hl-item.on { background: rgba(110,231,183,0.12); }
