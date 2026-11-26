@@ -92,7 +92,7 @@ export async function renderLive(root, id, mode = 'kamera') {
         onClick: () => { lg.assign(entry.id, p.nr); picker.hidden = true; vibrate(); changed(); } }, String(p.nr))),
       h('button', { class: 'pick skip', 'aria-label': 'Ohne Spieler', onClick: () => { picker.hidden = true; } }, '✕'));
     picker.hidden = false;
-    pickTimer = setTimeout(() => { picker.hidden = true; }, 6000);
+    pickTimer = setTimeout(() => { picker.hidden = true; }, 10000);
   }
 
   const group = (side) => h('div', { class: `lv-group ${side}` },

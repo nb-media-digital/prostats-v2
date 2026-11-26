@@ -47,7 +47,7 @@ export async function renderRemote(root, gameId, key) {
         onClick: () => { if (target) send({ a: 'assign', id: target, nr: p.nr }); picker.hidden = true; },
       }, String(p.nr))), h('button', { class: 'pick skip', onClick: () => { picker.hidden = true; } }, '✕')));
     picker.hidden = false;
-    pickTimer = setTimeout(() => { picker.hidden = true; }, 7000);
+    pickTimer = setTimeout(() => { picker.hidden = true; }, 12000);
   }
 
   const col = (side) => h('div', { class: `rm-col ${side}` },
