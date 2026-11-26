@@ -7,6 +7,7 @@ import { videoTimeFor } from './timeline.js';
  * Rueckgabe: Videozeit in Sekunden oder null.
  */
 export function sceneTime(a, sm, swap = false) {
+  if (Number.isFinite(a.t)) return a.t;                       // selbst gezählt: Videozeit ist bekannt
   if (!sm?.length || a.sec === null || a.sec === undefined) return null;
   const t0 = videoTimeFor(sm, a.period, a.sec);
   if (t0 === null) return null;

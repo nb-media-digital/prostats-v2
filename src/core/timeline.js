@@ -608,3 +608,28 @@ export function readValue(sample, key) {
   const o = sample?.[IDX[key]];
   return Number.isFinite(o) ? o : null;
 }
+
+/**
+ * Genauigkeit messen: Scan gegen Play-by-Play. Für jedes Bild mit lesbarer Uhr ist bekannt, welcher Stand
+ * laut Play-by-Play möglich ist. Rückgabe { n, home, away, both, rawHome, rawAway } (Anteile 0..1) oder null.
+ *  home/away/both: geglätteter Verlauf passt · rawHome/rawAway: einzelne Ablesung (ohne Verlauf) passt.
+ */
+export function accuracy(samples, opts = {}) {
+  if (!opts.pbpHome?.length || !opts.pbpAway?.length || !samples?.length) return null;
+  const a = analyse(samples, opts);
+  const eh = pbpExpect(opts.pbpHome, a.period, a.clock), ea = pbpExpect(opts.pbpAway, a.period, a.clock);
+  if (!eh || !ea) return null;
+  const inR = (v, e) => v !== null && v !== undefined && v >= e[0] && v <= e[1];
+  let n = 0, h = 0, w = 0, b = 0, rh = 0, ra = 0, nrh = 0, nra = 0;
+  for (let i = 0; i < samples.length; i++) {
+    if (!eh[i] || !ea[i]) continue;
+    n++;
+    const okH = inR(a.score.home.path[i], eh[i]), okA = inR(a.score.away.path[i], ea[i]);
+    h += okH; w += okA; b += okH && okA;
+    const vh = readValue(samples[i], 'home'), va = readValue(samples[i], 'away');
+    if (vh !== null) { nrh++; rh += inR(vh, eh[i]); }
+    if (va !== null) { nra++; ra += inR(va, ea[i]); }
+  }
+  if (!n) return null;
+  return { n, home: h / n, away: w / n, both: b / n, rawHome: nrh ? rh / nrh : null, rawAway: nra ? ra / nra : null };
+}
