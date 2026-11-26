@@ -69,7 +69,9 @@ Bei jedem Push auf `main` geht die neue Version automatisch online.
 ```
 index.html, styles.css     Oberfläche
 src/core/                  Logik ohne Oberfläche (testbar mit Node)
-  digits.js                Ziffern-Erkennung: findet Ziffern selbst, probiert 64 Einstellungen, lernt aus Korrekturen
+  net.js, model.js         Neuronales Netz für LED-Ziffern (im Browser, ohne Server/Schlüssel) + feste Ziffernplätze
+                           (findet die App im 20-Stellen-Check selbst) + gelernte Beispiele der eigenen Tafel
+  digits.js                Ersatz-Erkennung ohne bekannte Ziffernplätze (blendet Beschriftungen per LED-Farbe aus)
   timeline.js              Verlauf prüfen: Punkte steigen nur, Uhr läuft nur rückwärts; vergleicht jedes Bild
                            mit denen davor und danach (Viterbi), kennt typische Lesefehler (14 -> 4, 8/0, 9/5)
   report-parse.js          TeamSL-Spielbericht auslesen (Port von spielbericht.py)
@@ -83,5 +85,7 @@ tests/                     node tests/real.test.mjs (echte Hallen-Ausschnitte), 
 ```
 
 Bibliotheken (supabase-js, pdf.js) werden zur Laufzeit von einem CDN geladen. Deshalb gibt es kein `npm install`.
+
+**Netz neu trainieren:** `cd training && python3 gen.py 60000 1 /tmp/d1.npz` (künstliche Tafel-Ziffern; mehrfach mit anderem Seed), dann `python3 train.py /tmp/d1.npz /tmp/d2.npz ../src/core/model.js`. Braucht nur numpy, OpenCV und scikit-learn.
 
 **Export-Format (Schnittstelle zu V1):** `prostats-v2/koerbe`, Version 1, mit einer Liste `koerbe`. Jeder Eintrag hat `team`, `videozeit_s`, `viertel`, `spieluhr`, `trikot`, `name`, `punkte`, `freiwurf_daneben`, `stand` und `status`.
