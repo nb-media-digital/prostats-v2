@@ -59,6 +59,9 @@ export function progressOf(g) {
     scan: g.scan?.samples?.length || 0,
     report: Boolean(g.report),
     events: Array.isArray(g.events) ? g.events.length : 0,
+    // Wie das Spiel erfasst wird: selbst live gefilmt, Video selbst mitgezaehlt oder automatisch (Tafel-Scan)
+    mode: g.calibration?.live ? (g.calibration.live.source === 'video' ? 'video' : 'kamera') : (g.progress?.mode || 'auto'),
+    live: g.calibration?.live?.state ? { home: g.calibration.live.state.home, away: g.calibration.live.state.away, period: g.calibration.live.state.period } : null,
   };
 }
 
