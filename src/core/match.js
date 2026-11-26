@@ -1,10 +1,10 @@
 // Legt die Spielstand-Aenderungen aus dem Video (Wann) und den Spielbericht (Wer) uebereinander.
 // Zuordnung ueber den Spielstand: Tafel "Heim 12 -> 14" + Bericht "Heim erreicht 14 durch Nr. 7".
 
-import { nearest } from './timeline.js';
+import { nearest, videoTimeFor } from './timeline.js';
 import { formatClock } from './digits.js';
 
-function matchSide(side, series, events) {
+function matchSide(side, series, events, samples = []) {
   const rows = [];
   const made = events.filter((e) => !e.missed);
   const used = new Set();
@@ -47,6 +47,9 @@ function matchSide(side, series, events) {
     const prev = [...list].reverse().find((r) => r.stand < e.stand);
     const next = list.find((r) => r.stand > e.stand);
     let t = null;
+    // Play-by-Play kennt die Spieluhr: dann genau ueber die gescannte Uhr ins Video
+    if (e.sec !== undefined && e.sec !== null && samples.length) t = videoTimeFor(samples, e.viertel, e.sec);
+    if (t !== null) { rows.push({ side, t, src: 'spieluhr', pts: e.pts, stand: e.stand, nr: e.nr, name: e.name, viertel: e.viertel, minute: e.minute, status: 'pruefen', note: 'Über die Spieluhr ins Video gelegt' }); continue; }
     if (prev && next) t = prev.t + ((next.t - prev.t) * (e.stand - prev.stand)) / (next.stand - prev.stand);
     else if (prev) t = prev.t + 3;
     else if (next) t = Math.max(0, next.t - 3);
@@ -59,8 +62,9 @@ function matchSide(side, series, events) {
     const neighbour = [...events.slice(i + 1), ...events.slice(0, i).reverse()].find((x) => !x.missed && x.nr === e.nr && x.pts === 1)
       || events.slice(i + 1).find((x) => !x.missed) || events.slice(0, i).reverse().find((x) => !x.missed);
     const row = neighbour && rows.find((r) => r.stand === neighbour.stand && r.nr === neighbour.nr && r.pts > 0);
+    const tc = e.sec !== undefined && e.sec !== null && samples.length ? videoTimeFor(samples, e.viertel, e.sec) : null;
     rows.push({
-      side, t: row ? row.t : null, src: 'geschaetzt', pts: 0, stand: e.stand, nr: e.nr, name: e.name, viertel: e.viertel,
+      side, t: row ? row.t : tc, src: 'geschaetzt', pts: 0, stand: e.stand, nr: e.nr, name: e.name, viertel: e.viertel,
       minute: e.minute, missed: true, status: 'geschaetzt', note: 'Freiwurf daneben',
     });
   });
@@ -76,7 +80,7 @@ export function matchEvents({ changes, report = null, swap = false, samples = []
   const evA = report ? report.teams.A.events : [];
   const evB = report ? report.teams.B.events : [];
   const [evHome, evAway] = swap ? [evB, evA] : [evA, evB];
-  const rows = [...matchSide('home', changes.home, evHome), ...matchSide('away', changes.away, evAway)];
+  const rows = [...matchSide('home', changes.home, evHome, samples), ...matchSide('away', changes.away, evAway, samples)];
 
   rows.sort((a, b) => (a.t ?? Infinity) - (b.t ?? Infinity) || (a.missed ? 1 : 0) - (b.missed ? 1 : 0));
   let home = changes.home.start ?? 0, away = changes.away.start ?? 0;
