@@ -58,14 +58,46 @@ function channel(img, ch) {
   return g;
 }
 
+/**
+ * LED-Farbe finden: Leuchtziffern sind kraeftig farbig (rot, gelb, gruen, blau), Beschriftungen wie
+ * "HEIM"/"GÄSTE", Rahmen und Wand dagegen weiss, grau oder braun. Gibt es genug kraeftig farbige
+ * Pixel, wird alles andere ausgeblendet. Rueckgabe: Gewicht 0..1 je Pixel oder null.
+ */
+export function ledMask(img) {
+  const { data, width, height } = img, n = width * height;
+  const hue = new Float32Array(n), sat = new Float32Array(n), val = new Float32Array(n);
+  let sx = 0, sy = 0, cnt = 0;
+  for (let i = 0, p = 0; p < n; i += 4, p++) {
+    const r = data[i] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    let hh = 0;
+    if (d > 1e-6) hh = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    hh = (hh * 60 + 360) % 360;
+    hue[p] = hh; sat[p] = mx ? d / mx : 0; val[p] = mx;
+    if (sat[p] > 0.55 && mx > 0.45) { sx += Math.cos(hh * Math.PI / 180); sy += Math.sin(hh * Math.PI / 180); cnt++; }
+  }
+  if (cnt < n * 0.008) return null;
+  const h0 = (Math.atan2(sy, sx) * 180 / Math.PI + 360) % 360;
+  const w = new Float32Array(n);
+  for (let p = 0; p < n; p++) {
+    let dh = Math.abs(hue[p] - h0); if (dh > 180) dh = 360 - dh;
+    const hm = Math.max(0, Math.min(1, 1 - (dh - 20) / 30));
+    const sm = Math.max(0, Math.min(1, (sat[p] - 0.18) / 0.2));
+    const vm = Math.max(0, Math.min(1, (val[p] - 0.2) / 0.2));
+    w[p] = hm * sm * vm;
+  }
+  return { w, hue: h0 };
+}
+
 function percentile(arr, q) {
   const s = Float32Array.from(arr).sort();
   return s[Math.min(s.length - 1, Math.max(0, Math.round(q * (s.length - 1))))];
 }
 
 /** Kanal auf 0..255 strecken. Liefert null, wenn kaum Kontrast da ist (Tafel aus). */
-function normalized(img, ch) {
+function normalized(img, ch, mask = null) {
   const g = channel(img, ch);
+  if (mask) for (let i = 0; i < g.length; i++) g[i] *= mask[i];
   const lo = percentile(g, 0.03), hi = percentile(g, 0.97);
   const range = hi - lo;
   if (range < 35) return { g: null, range };
@@ -285,6 +317,10 @@ function oneScore(bin, w, g) {
     if (runs <= 1 && maxLen <= 0.5 * gh && maxLen <= 0.8 * gw) centers.push(bestC);
   }
   if (rows < 0.6 * gh || !centers.length) return 0;
+  // Eine 1 steht oben und unten an derselben Stelle. 2 und 5 wechseln die Seite (Zickzack).
+  const cm = (ya, yb) => { let sx = 0, n = 0; for (let y = ya; y < yb; y++) for (let x = g.x0; x < g.x1; x++) if (bin[y * w + x]) { sx += x; n++; } return n ? sx / n : null; };
+  const top = cm(g.y0 + Math.round(gh * 0.12), g.y0 + Math.round(gh * 0.45)), bot = cm(g.y0 + Math.round(gh * 0.55), g.y1 - Math.round(gh * 0.12));
+  if (top !== null && bot !== null && Math.abs(top - bot) > 0.2 * gw) return 0;
   // alle Zeilen muessen ungefaehr an derselben Stelle liegen (ein Strich, kein Zickzack wie bei 2 oder 5)
   const sorted = [...centers].sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)];
   const aligned = centers.filter((c) => Math.abs(c - med) <= Math.max(2, 0.18 * gw + 0.08 * gh)).length;
@@ -384,15 +420,29 @@ function classify(bin, w, g, samples) {
  * Rueckgabe: { text, value, ok, conf, digits, variant, tried, bin, width, height, empty }
  */
 export function recognize(img, opts = {}) {
+  // Erst mit ausgeblendeter Umgebung (nur LED-Farbe); ist das unsicher, auch ohne Maske probieren
+  if (opts.noLed === undefined) {
+    const a = recognizeInner(img, { ...opts, noLed: false });
+    if (a.matched === false || (a.ok && a.conf >= 0.5) || opts.fast) return a;
+    const b = recognizeInner(img, { ...opts, noLed: true });
+    if (b.matched === false) return a;
+    return (b.ok && !a.ok) || (b.ok === a.ok && b.conf > a.conf + 0.05) ? b : a;
+  }
+  return recognizeInner(img, opts);
+}
+
+function recognizeInner(img, opts = {}) {
   const w = img.width, h = img.height, maxDigits = opts.maxDigits || 2;
   const close = Math.max(1, Math.round(h / 32));
   const cache = {};
+  // Leuchtfarbe der Tafel: Beschriftungen und Umgebung ausblenden (Ausnahme: weisse LED-Tafeln, dann null)
+  const led = opts.noLed ? null : ledMask(img);
   let best = null, bestTarget = null, tried = 0, stop = false;
   const order = opts.prefer != null ? [opts.prefer, ...VARIANTS.keys()].filter((v, i, a) => a.indexOf(v) === i) : [...VARIANTS.keys()];
   let maxRange = 0;
   for (const vi of order) {
     const v = VARIANTS[vi];
-    if (!(v.ch in cache)) cache[v.ch] = normalized(img, v.ch);
+    if (!(v.ch in cache)) cache[v.ch] = normalized(img, v.ch, led?.w);
     const { g, range } = cache[v.ch];
     maxRange = Math.max(maxRange, range);
     if (!g) continue;
