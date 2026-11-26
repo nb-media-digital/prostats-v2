@@ -8,25 +8,38 @@ import { renderLive } from './views/live.js';
 
 const app = document.getElementById('app');
 let current = null;   // aktuelle Ansicht (mit destroy)
+let seq = 0;          // jede Navigation bekommt eine Nummer; ueberholte Aufrufe werden verworfen
 
 async function route() {
+  const my = ++seq;
   if (current?.destroy) current.destroy();
   current = null;
   clear(app);
+  // Eigener Container je Aufruf: laufen zwei Aufrufe gleichzeitig (Login-Ereignis + Hash), landet nur einer im Bild
+  const host = document.createElement('div');
+  host.style.display = 'contents';
+  app.append(host);
   try {
     const session = await store.getSession();
-    if (!session) { current = renderLogin(app); return; }
-    const m = location.hash.match(/^#\/spiel\/([\w-]+)/);
-    const l = location.hash.match(/^#\/(live|zaehlen)\/([\w-]+)/);
-    if (l) current = await renderLive(app, l[2], l[1] === 'zaehlen' ? 'video' : 'kamera');
-    else current = m ? await renderGame(app, m[1], session) : await renderGames(app, session);
+    let view;
+    if (my !== seq) return;
+    if (!session) view = renderLogin(host);
+    else {
+      const m = location.hash.match(/^#\/spiel\/([\w-]+)/);
+      const l = location.hash.match(/^#\/(live|zaehlen)\/([\w-]+)/);
+      if (l) view = await renderLive(host, l[2], l[1] === 'zaehlen' ? 'video' : 'kamera');
+      else view = m ? await renderGame(host, m[1], session) : await renderGames(host, session);
+    }
+    if (my !== seq) { view?.destroy?.(); host.remove(); return; }
+    current = view;
   } catch (err) {
+    if (my !== seq) return;
     console.error(err);
-    app.innerHTML = '';
+    clear(host);
     const p = document.createElement('p');
     p.className = 'boot';
     p.textContent = `Fehler beim Laden: ${err.message}`;
-    app.append(p);
+    host.append(p);
   }
 }
 
