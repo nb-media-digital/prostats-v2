@@ -87,7 +87,11 @@ def features(rgb, x0, x1, y0, y1):
     return np.concatenate(feats).astype(np.float32)
 
 def sample(label):
-    """Ein Slot-Bild. label '0'..'9' oder 'x' (leer). Gibt Merkmalsvektor zurueck."""
+    """Ein Slot-Bild. label '0'..'9', 'x' (leer) oder 'm' (Platz verrutscht: halb auf einer Ziffer).
+    Gibt Merkmalsvektor zurueck."""
+    shift = 0
+    if label == 'm':
+        label = str(rng.integers(0, 10)); shift = rng.choice([-1, 1]) * rng.uniform(0.38, 0.7)
     dh = rng.uniform(26, 60)                # Ziffernhoehe im 64-px-Ausschnitt der App
     wr = rng.uniform(0.45, 0.72); dw = dh * wr
     t = rng.uniform(0.1, 0.3); gap = rng.uniform(0, 0.05) * dh; skew = rng.choice([0, 0, rng.uniform(0.03, 0.2)])
@@ -125,6 +129,9 @@ def sample(label):
         for k in range(int(rng.integers(3, 7))):
             xx = int(rng.uniform(0, Wimg)); cv2.rectangle(img, (xx, ytxt), (xx + int(rng.uniform(2, 8)), ytxt + int(rng.uniform(4, 12))), tuple(float(c) for c in np.ones(3) * rng.uniform(0.5, 0.9)), -1)
     glow_s = rng.uniform(0.5, 5); glow_a = rng.uniform(0, 1.2)
+    if rng.random() < 0.3:  # starkes Ueberstrahlen (rote Tafeln in der Halle): Ziffernfeld wird ein Farbblock,
+        glow_s = rng.uniform(1, 4); glow_a = rng.uniform(1.2, 3.5)  # die Striche sieht man nur noch als helleren Kern
+        core = color * 0.35 + np.array([1, 0.9, 0.92], np.float32) * 0.65
     glow = cv2.GaussianBlur(lit, (0, 0), glow_s * dh / 30)
     img = img * (1 - np.clip(unlit, 0, 1)[..., None]) + unlit[..., None] * color * 0.6 + unlit[..., None] * bg * 0.4
     img += glow[..., None] * color * glow_a
@@ -141,10 +148,10 @@ def sample(label):
         img = cv2.imdecode(enc, cv2.IMREAD_COLOR)[..., ::-1].astype(np.float32) / 255
     # Slot-Rechteck (so wie die App es aus dem Video bestimmt, mit etwas Ungenauigkeit)
     jit = lambda s: rng.uniform(-s, s)
-    sx0 = x0 + jit(0.15) * dw; sx1 = x0 + dw + skew * dh + jit(0.15) * dw; sy0 = y0 + jit(0.1) * dh; sy1 = y0 + dh + jit(0.1) * dh
+    sx0 = x0 + (shift + jit(0.15)) * dw; sx1 = x0 + dw + skew * dh + (shift + jit(0.15)) * dw; sy0 = y0 + jit(0.1) * dh; sy1 = y0 + dh + jit(0.1) * dh
     return features(img, sx0, sx1, sy0, sy1)
 
-LABELS = list('0123456789') + ['x']
+LABELS = list('0123456789') + ['x', 'm']
 
 if __name__ == '__main__':
     import sys, time
