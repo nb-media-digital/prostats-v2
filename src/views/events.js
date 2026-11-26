@@ -3,6 +3,7 @@ import { h, clear, toast, fmtTime, download } from '../ui/dom.js';
 import { scoreChanges, smoothSamples } from '../core/timeline.js';
 import { correctionCard, exportTraining } from './correct.js';
 import { matchEvents, pointsByPlayer } from '../core/match.js';
+import { scoreOpts } from '../core/gameopts.js';
 
 const STATUS = { ok: ['ok', 'ok'], pruefen: ['prüfen', 'warn'], geschaetzt: ['geschätzt', ''] };
 
@@ -24,20 +25,11 @@ export function eventsPanel(ctx) {
     return r.teams[tk].spieler;
   };
 
-  function allowedFromReport() {
-    const r = game.report;
-    if (!r?.teams) return {};
-    const stands = (tk) => (r.teams[tk]?.events || []).filter((e) => !e.missed && Number.isFinite(e.stand)).map((e) => e.stand);
-    const [h, a] = game.report_swap ? ['B', 'A'] : ['A', 'B'];
-    const allowedHome = stands(h), allowedAway = stands(a);
-    return allowedHome.length && allowedAway.length ? { allowedHome, allowedAway } : {};
-  }
-
   function runMatch() {
     if (!game.scan?.samples?.length) return toast('Bitte zuerst das Video scannen.', 'err');
     if (game.events?.some((e) => e.edited) && !confirm('Neu abgleichen überschreibt deine Korrekturen. Fortfahren?')) return;
     // Mit Spielbericht: nur Staende, die es laut Bericht wirklich gab, sind moeglich
-    const opts = allowedFromReport();
+    const opts = scoreOpts(game);
     const changes = scoreChanges(game.scan.samples, opts);
     const rows = matchEvents({ changes, report: game.report || null, swap: !!game.report_swap, samples: smoothSamples(game.scan.samples, opts) });
     ctx.save({ events: rows }, true);
@@ -95,7 +87,7 @@ export function eventsPanel(ctx) {
     const tbody = h('tbody');
     for (const r of rows) {
       const [label, kind] = STATUS[r.status] || [r.status, ''];
-      const when = [r.viertel ? `V${r.viertel}` : '', r.clock || (r.minute ? `Min ${r.minute}` : ''), r.shot !== null && r.shot !== undefined ? `24s: ${r.shot}` : ''].filter(Boolean).join(' · ');
+      const when = [r.viertel ? `V${r.viertel}` : '', r.clock || (r.minute ? `Min ${r.minute}` : ''), r.fouls ? `Teamfouls ${r.fouls}` : ''].filter(Boolean).join(' · ');
       const tr = h('tr', { class: `${r.id === selected ? 'sel' : ''} ${r.ignored ? 'ignored' : ''}`, onClick: () => { selected = r.id; render(); } },
         h('td', {}, h('button', { class: 'play', 'aria-label': 'Szene abspielen', disabled: r.t === null, onClick: (e) => { e.stopPropagation(); ctx.playScene(r.t); } }, '▶')),
         h('td', { class: 'num' }, fmtTime(r.t), when ? h('div', { class: 'dim small' }, when) : null),
@@ -164,7 +156,7 @@ export function eventsPanel(ctx) {
   function exportRows() {
     return (game.events || []).filter((r) => !r.ignored).map((r) => ({
       team: r.side === 'home' ? 'heim' : 'gast', mannschaft: sideName(r.side), videozeit_s: r.t, viertel: r.viertel ?? null,
-      spieluhr: r.clock ?? null, spielminute: r.minute ?? null, wurfuhr_24s: r.shot ?? null, teamfouls: r.fouls ?? null, trikot: r.nr ?? null, name: r.name || null,
+      spieluhr: r.clock ?? null, spielminute: r.minute ?? null, teamfouls: r.fouls ?? null, trikot: r.nr ?? null, name: r.name || null,
       punkte: r.missed ? 0 : r.pts, freiwurf_daneben: !!r.missed, stand: r.score, status: r.status,
     }));
   }

@@ -89,10 +89,20 @@ export async function renderGame(root, id) {
     sceneEnd: null,
     playScene(t, lead = 6, length = 12) {
       if (!ctx.url) return toast('Bitte zuerst das Video auswählen.', 'err');
+      ctx.queue = null;
       ctx.seek(t - lead);
       ctx.sceneEnd = t - lead + length;
       video.play();
     },
+    /** Mehrere Clips nacheinander abspielen (Highlights). clips: [{ from, to }]. onClip(i) bei jedem Clip. */
+    playList(clips, onClip = () => {}) {
+      if (!ctx.url) return toast('Bitte zuerst das Video auswählen.', 'err');
+      if (!clips.length) return;
+      ctx.queue = { clips, i: 0, onClip };
+      ctx.seek(clips[0].from); ctx.sceneEnd = clips[0].to; onClip(0);
+      video.play();
+    },
+    queue: null,
     redraw: () => drawOverlay(),
     refreshTabs: () => renderTabs(),
   };
@@ -139,7 +149,11 @@ export async function renderGame(root, id) {
   }
   video.addEventListener('timeupdate', () => {
     updateTime();
-    if (ctx.sceneEnd !== null && video.currentTime >= ctx.sceneEnd) { video.pause(); ctx.sceneEnd = null; }
+    if (ctx.sceneEnd !== null && video.currentTime >= ctx.sceneEnd) {
+      const q = ctx.queue;
+      if (q && q.i + 1 < q.clips.length) { q.i++; ctx.seek(q.clips[q.i].from); ctx.sceneEnd = q.clips[q.i].to; q.onClip(q.i); video.play(); }
+      else { video.pause(); ctx.sceneEnd = null; if (q) { ctx.queue = null; q.onClip(-1); } }
+    }
   });
   video.addEventListener('play', () => { clear(playBtn).append(icon('pause')); playBtn.setAttribute('aria-label', 'Pause'); });
   video.addEventListener('pause', () => { clear(playBtn).append(icon('play')); playBtn.setAttribute('aria-label', 'Abspielen'); ctx.emitFrame(); });

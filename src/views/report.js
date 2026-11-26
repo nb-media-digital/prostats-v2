@@ -1,8 +1,11 @@
 // Schritt 3: Wer hat gepunktet? Entweder DBB-Spielbericht (TeamSL-PDF) oder Play-by-Play aus der Spiel-App
 // (Bildschirmaufnahme der Liste, wird im Browser gelesen).
-import { h, clear, toast, fmtTime } from '../ui/dom.js';
+import { h, clear, toast, fmtTime, download } from '../ui/dom.js';
 import { readPbpVideo } from './pbp-reader.js';
-import { smoothSamples, videoTimeFor } from '../core/timeline.js';
+import { smoothSamples } from '../core/timeline.js';
+import { scoreOpts } from '../core/gameopts.js';
+import { boxScore, fmtMin, pct, highlightActions } from '../core/boxscore.js';
+import { sceneTime, clipOf } from '../core/scenes.js';
 import { pdfWords } from '../core/pdf-words.js';
 import { parseReport } from '../core/report-parse.js';
 
@@ -105,14 +108,129 @@ export function reportPanel(ctx) {
       h('label', { class: 'row', style: { gap: '8px' } },
         h('input', { type: 'checkbox', checked: swap, onChange: (e) => { ctx.save({ report_swap: e.target.checked }); render(); } }),
         r.quelle === 'play-by-play' ? `Im Play-by-Play steht der Gast links (linke Zahl im Stand = ${game.gast || 'Gast'})` : `Im Bericht ist Team A der Gast (${game.heim} = ${swap ? nameB : nameA})`),
-      teamTable(r.teams.A, `${nameA} (A)`),
-      teamTable(r.teams.B, `${nameB} (B)`),
+      ...(r.actions ? boxTables(r, swap) : [teamTable(r.teams.A, `${nameA} (A)`), teamTable(r.teams.B, `${nameB} (B)`)]),
+      r.actions ? highlightsCard(r, swap) : null,
       r.actions ? actionsTable(r, nameA, nameB, swap) : null);
+  }
+
+  // ---------- Boxscore (aus dem Play-by-Play) ----------
+  // Team A = linke Zahl im Stand. Ohne Haken: A = Heim.
+  const teamName = (side, swap) => ((side === 'A') !== swap ? game.heim || 'Heim' : game.gast || 'Gast');
+  let hlPick = { side: null, nr: null };
+  let hlRender = null;
+
+  function boxTables(r, swap) {
+    const box = boxScore(r.actions);
+    const misses = r.actions.some((a) => /Pkt verfehlt/.test(a.action));   // App fuehrt danebengegangene Wuerfe nicht immer
+    const shot = (m, a) => (misses ? `${m}/${a}` : `${m}`);
+    return ['A', 'B'].map((side) => {
+      const t = box[side], subs = t.hasSubs;
+      const head = ['Nr', 'Name', ...(subs ? ['Min'] : []), 'Pkt', misses ? '2er' : '2er ✓', misses ? '3er' : '3er ✓', 'FW', 'FW %', 'Fouls', ...(subs ? ['+/-'] : []), ''];
+      const row = (p, isTotal = false) => h('tr', {
+        class: isTotal ? 'total' : p.start ? 'starter' : '',
+        style: { cursor: isTotal ? 'default' : 'pointer' },
+        title: isTotal ? '' : 'Highlights dieses Spielers',
+        onClick: isTotal ? null : () => { hlPick = { side, nr: p.nr }; hlRender?.(); document.getElementById('hl-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
+      },
+      h('td', { class: 'num' }, isTotal ? '' : p.nr),
+      h('td', {}, isTotal ? 'Team' : p.name, p.start ? h('span', { class: 'dim small' }, ' · Start') : null),
+      ...(subs ? [h('td', { class: 'num' }, isTotal ? '' : fmtMin(p.sec))] : []),
+      h('td', { class: 'num' }, h('b', {}, p.pts)),
+      h('td', { class: 'num' }, shot(p.p2m, p.p2a)),
+      h('td', { class: 'num' }, shot(p.p3m, p.p3a)),
+      h('td', { class: 'num' }, `${p.ftm}/${p.fta}`),
+      h('td', { class: 'num dim' }, pct(p.ftm, p.fta)),
+      h('td', { class: `num${p.pf >= 5 && !isTotal ? ' warn-text' : ''}` }, p.pf),
+      ...(subs ? [h('td', { class: `num ${p.pm > 0 ? 'pos' : p.pm < 0 ? 'neg' : ''}` }, isTotal ? '' : (p.pm > 0 ? `+${p.pm}` : String(p.pm)))] : []),
+      h('td', {}, isTotal ? '' : h('span', { class: 'dim small' }, '▶')));
+      const q = r.teams[side]?.viertel || {};
+      return h('div', { class: 'stack', style: { gap: '6px' } },
+        h('h3', {}, `${teamName(side, swap)} · ${t.total.pts} Punkte`, h('span', { class: 'muted small' }, `  Viertel ${Object.values(q).join(' – ')}`)),
+        h('div', { class: 'table-wrap box', style: { maxHeight: 'none' } }, h('table', {},
+          h('thead', {}, h('tr', {}, ...head.map((x) => h('th', {}, x)))),
+          h('tbody', {}, ...t.players.map((p) => row(p)), row({ ...t.total, nr: '', name: 'Team', start: false }, true)))),
+        subs ? null : h('p', { class: 'hint small' }, 'Minuten und +/- gibt es, sobald die Wechsel im Play-by-Play stehen.'));
+    });
+  }
+
+  // ---------- Highlights: Szenen aus Play-by-Play + Tafel + Video ----------
+  function highlightsCard(r, swap) {
+    const sm = game.scan?.samples?.length ? smoothSamples(game.scan.samples, scoreOpts(game)) : null;
+    const box = boxScore(r.actions);
+    const teamSel = h('select', { 'aria-label': 'Team' }, h('option', { value: '' }, 'Beide Teams'),
+      h('option', { value: 'A' }, teamName('A', swap)), h('option', { value: 'B' }, teamName('B', swap)));
+    const playerSel = h('select', { 'aria-label': 'Spieler' });
+    const kinds = [['korb', 'Körbe'], ['dreier', 'nur Dreier'], ['fw', 'Freiwürfe'], ['foul', 'Fouls'], ['alles', 'Alles']];
+    const kindBoxes = kinds.map(([k, label]) => { const c = h('input', { type: 'checkbox', checked: k === 'korb', onChange: () => fill() }); c.dataset.k = k; return h('label', { class: 'row small', style: { gap: '4px' } }, c, label); });
+    const list = h('div', { class: 'hl-list' });
+    const info = h('div', { class: 'small muted' });
+    let scenes = [];
+    function players() {
+      const sides = teamSel.value ? [teamSel.value] : ['A', 'B'];
+      clear(playerSel).append(h('option', { value: '' }, 'Alle Spieler'));
+      for (const sd of sides) for (const p of box[sd].players) playerSel.append(h('option', { value: `${sd}|${p.nr}` }, `${sides.length > 1 ? `${teamName(sd, swap)} ` : ''}#${p.nr} ${p.name} (${p.pts} Pkt)`));
+    }
+    function fill() {
+      const ks = new Set(kindBoxes.map((l) => l.querySelector('input')).filter((c) => c.checked).map((c) => c.dataset.k));
+      const [ps, pn] = playerSel.value ? playerSel.value.split('|') : [null, null];
+      const acts = highlightActions(r.actions, { side: ps || teamSel.value || null, nr: pn !== null ? Number(pn) : null, kinds: ks });
+      scenes = acts.map((a) => { const t = sceneTime(a, sm, swap); return { a, t, clip: t !== null ? clipOf(a, t) : null }; });
+      clear(list);
+      for (const [i, sc] of scenes.entries()) {
+        const a = sc.a;
+        list.append(h('div', { class: 'hl-item' },
+          h('button', { class: 'play', disabled: !sc.clip, onClick: () => ctx.playScene(sc.t, sc.t - sc.clip.from, sc.clip.to - sc.clip.from) }, '▶'),
+          h('span', { class: 'num small' }, `V${a.period} ${a.clock ?? ''}`),
+          h('span', {}, `${a.action}${a.nr !== null ? ` · #${a.nr} ${a.name}` : ''}`),
+          h('span', { class: 'num dim small' }, `${a.score}${sc.t !== null ? ` · ${fmtTime(sc.t)}` : ''}`)));
+      }
+      const ok = scenes.filter((x) => x.clip);
+      const dur = ok.reduce((s, x) => s + (x.clip.to - x.clip.from), 0);
+      info.textContent = `${scenes.length} Szenen${sm ? ` · ${ok.length} im Video gefunden · ${fmtTime(dur)} Highlights` : ' · erst das Video scannen, dann sind die Szenen im Video verknüpft'}`;
+    }
+    function playAll() {
+      const ok = scenes.filter((x) => x.clip);
+      if (!ok.length) return toast(sm ? 'Keine Szene im Video gefunden.' : 'Bitte zuerst das Video scannen.', 'err');
+      const items = [...list.children];
+      ctx.playList(ok.map((x) => x.clip), (i) => {
+        items.forEach((el) => el.classList.remove('on'));
+        if (i < 0) return;
+        const el = items[scenes.indexOf(ok[i])];
+        el?.classList.add('on'); el?.scrollIntoView({ block: 'nearest' });
+      });
+    }
+    function exportCsv() {
+      const ok = scenes.filter((x) => x.clip);
+      if (!ok.length) return toast('Keine Szenen mit Videozeit.', 'err');
+      const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const lines = ['start_sek;ende_sek;start;ende;viertel;spieluhr;team;nr;name;aktion;stand'];
+      for (const x of ok) lines.push([x.clip.from.toFixed(1), x.clip.to.toFixed(1), fmtTime(x.clip.from), fmtTime(x.clip.to), x.a.period, x.a.clock, teamName(x.a.side, swap), x.a.nr ?? '', x.a.name, x.a.action, x.a.score].map(esc).join(';'));
+      // Kapitelmarken (z. B. fuer YouTube) gleich mit
+      const chapters = ok.map((x) => `${fmtTime(x.clip.from)} ${x.a.action}${x.a.nr !== null ? ` #${x.a.nr} ${x.a.name}` : ''} (${x.a.score})`).join('\n');
+      const base = `highlights_${(game.heim || 'heim').replace(/\W+/g, '_')}_${(game.gast || 'gast').replace(/\W+/g, '_')}`;
+      download(`${base}.csv`, `\ufeff${lines.join('\n')}`, 'text/csv');
+      download(`${base}_kapitel.txt`, chapters, 'text/plain');
+    }
+    teamSel.addEventListener('change', () => { players(); fill(); });
+    playerSel.addEventListener('change', fill);
+    hlRender = () => {
+      teamSel.value = hlPick.side || ''; players();
+      playerSel.value = hlPick.nr !== null ? `${hlPick.side}|${hlPick.nr}` : '';
+      fill();
+    };
+    hlRender();
+    return h('div', { class: 'card stack', id: 'hl-card', style: { background: 'var(--panel2)' } },
+      h('h3', {}, 'Highlights'),
+      h('p', { class: 'hint small' }, 'Play-by-Play, Anzeigetafel und Video zusammen: Jede Aktion wird über die Spieluhr ins Video gelegt, Körbe genau auf den Moment, in dem die Tafel den neuen Stand zeigt. Klick auf einen Spieler im Boxscore wählt seine Szenen.'),
+      h('div', { class: 'row' }, teamSel, playerSel),
+      h('div', { class: 'row', style: { gap: '12px' } }, ...kindBoxes),
+      h('div', { class: 'row' }, h('button', { class: 'btn primary', onClick: playAll }, '▶ Alle abspielen'), h('button', { class: 'btn', onClick: exportCsv }, 'Schnittliste exportieren'), info),
+      list);
   }
 
   // Alle Aktionen aus dem Play-by-Play, mit Sprung ins Video (Spielzeit -> Videozeit ueber die gescannte Spieluhr)
   function actionsTable(r, nameA, nameB, swap) {
-    const sm = game.scan?.samples?.length ? smoothSamples(game.scan.samples) : null;
+    const sm = game.scan?.samples?.length ? smoothSamples(game.scan.samples, scoreOpts(game)) : null;
     const filter = h('select', { 'aria-label': 'Aktionen filtern', onChange: () => fill() },
       ...['Alle', 'Körbe', 'Freiwürfe', 'Fouls', 'Wechsel', 'Auszeiten'].map((x) => h('option', { value: x }, x)));
     const tbody = h('tbody');
@@ -122,7 +240,7 @@ export function reportPanel(ctx) {
       clear(tbody);
       for (const a of r.actions) {
         if (!match(a, filter.value)) continue;
-        const t = sm && a.sec !== null ? videoTimeFor(sm, a.period, a.sec) : null;
+        const t = sm && a.sec !== null ? sceneTime(a, sm, swap) : null;
         const team = a.side === 'A' ? nameA : a.side === 'B' ? nameB : '?';
         tbody.append(h('tr', { style: { cursor: 'default' } },
           h('td', {}, h('button', { class: 'play', disabled: t === null, title: t === null ? 'Erst das Video scannen' : `Videozeit ${fmtTime(t)}`, onClick: () => ctx.playScene(t) }, '▶')),

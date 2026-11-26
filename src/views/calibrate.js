@@ -81,7 +81,7 @@ export function calibratePanel(ctx) {
       const c = structuredClone(calib());
       c.fields = c.fields || {};
       const names = [];
-      for (const k of ['home', 'away', 'clock', 'period', 'foulsHome', 'foulsAway', 'shot']) {
+      for (const k of ['home', 'away', 'clock', 'period', 'foulsHome', 'foulsAway']) {
         const b = found[k];
         if (!b) continue;
         c.fields[k] = { x: rect.x + b.x * rect.w, y: rect.y + b.y * rect.h, w: b.w * rect.w, h: b.h * rect.h, samples: [], prefer: null, maxDigits: null, layout: null };

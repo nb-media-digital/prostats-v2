@@ -10,7 +10,7 @@ export const FIELD_DEFS = {
   period: { label: 'Viertel', color: '#C3A6FF', maxDigits: 1, required: false },
   foulsHome: { label: 'Teamfouls Heim', color: '#F08A9C', maxDigits: 1, required: false },
   foulsAway: { label: 'Teamfouls Gast', color: '#F0B08A', maxDigits: 1, required: false },
-  shot: { label: '24-Sekunden-Uhr', color: '#E8EEEA', maxDigits: 2, required: false },
+  // 24-Sekunden-Uhr bewusst nicht dabei (zu unzuverlaessig, bringt fuer die Auswertung wenig)
 };
 
 /** Wo das Videobild im Element liegt (wegen object-fit: contain). */
@@ -93,10 +93,11 @@ export function createReader(fields, { learn = true } = {}) {
   let dirty = false;
 
   function read(video) {
-    const out = {};
+    const out = {}, crops = {};
     for (const k of keys) {
       const f = fields[k];
-      const { res } = readField(video, k, f, { fast: true });
+      const { img, res } = readField(video, k, f, { fast: true });
+      crops[k] = img;
       const st = state[k];
       if (res?.variant != null) {
         st.wins[res.variant] = (st.wins[res.variant] || 0) + 1;
@@ -127,6 +128,7 @@ export function createReader(fields, { learn = true } = {}) {
         ...(Object.keys(P).length ? [P] : []),
       ],
       res: out,
+      crops,
     };
   }
   return { read, takeDirty: () => { const d = dirty; dirty = false; return d; } };

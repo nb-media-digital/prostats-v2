@@ -7,8 +7,9 @@ import { h, toast, fmtTime } from '../ui/dom.js';
 import { grab, FIELD_DEFS } from './frame.js';
 import { prepare, teachSlots } from '../core/net.js';
 import { smoothSamples } from '../core/timeline.js';
+import { scoreOpts } from '../core/gameopts.js';
 
-const KEYS = ['home', 'away', 'clock', 'foulsHome', 'foulsAway', 'shot'];
+const KEYS = ['home', 'away', 'clock', 'foulsHome', 'foulsAway'];
 const SHORT = { home: 'h', away: 'a', clock: 'c', foulsHome: 'fh', foulsAway: 'fa', shot: 's' };
 
 function toDataUrl(img) {
@@ -23,7 +24,7 @@ export function correctionCard(ctx, { onDone = () => {} } = {}) {
   const t = video.currentTime;
   const fields = game.calibration?.fields || {};
   const samples = game.scan?.samples || [];
-  const sm = samples.length ? smoothSamples(samples) : null;
+  const sm = samples.length ? smoothSamples(samples, scoreOpts(ctx.game)) : null;
   let idx = -1;
   if (samples.length) { let bd = Infinity; samples.forEach((s, i) => { const d = Math.abs(s[0] - t); if (d < bd) { bd = d; idx = i; } }); }
   const cur = sm && idx >= 0 ? sm[idx] : null;
