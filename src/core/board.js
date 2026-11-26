@@ -1,5 +1,5 @@
 // Ganze Anzeigetafel markieren, die App findet die Felder selbst:
-// Heim- und Gast-Punkte, Spieluhr und Viertel. Grundlage sind ~20 Bilder quer durchs Video.
+// Heim- und Gast-Punkte, Spieluhr, Viertel, Teamfouls und (falls auf der Tafel) die 24-Sekunden-Uhr. Grundlage sind ~20 Bilder quer durchs Video.
 //
 // Idee: LED-Ziffern leuchten farbig/hell und AENDERN sich im Lauf des Spiels. Beschriftungen ("HEIM", "GÄSTE")
 // und Werbung bleiben gleich. Die Uhr aendert sich fast in jedem Bild, die Punkte selten, aber sie werden
@@ -139,6 +139,19 @@ export function findFields(imgs) {
     while (b > a && rows[b] < 0.3 * top) b--;
     return b - a + 1 >= 0.35 * rows.length ? [g.y0 + a, g.y0 + b] : [g.y0, g.y1];
   };
+  // Teamfouls: zweites Paar (links Heim, rechts Gast), meist einstellig; 24-Sekunden-Uhr: aendert sich sehr oft, 1–2 Ziffern
+  const used2 = new Set([home, away, clock, period].filter(Boolean));
+  let fouls = null;
+  for (const a of rest) for (const b of rest) {
+    if (a === b || a.cx >= b.cx || used2.has(a) || used2.has(b)) continue;
+    if (Math.abs(a.cy - b.cy) > 0.12 || Math.abs(a.gh - b.gh) > 0.35 * Math.max(a.gh, b.gh) || !sameColor(a.parts[0], b.parts[0])) continue;
+    if (a.n > 2 || b.n > 2) continue;
+    const score = (a.gh + b.gh) + 20 * (b.cx - a.cx);
+    if (!fouls || score > fouls.score) fouls = { a, b, score };
+  }
+  if (fouls) { used2.add(fouls.a); used2.add(fouls.b); }
+  const shotCands = rest.filter((g) => !used2.has(g) && g.n <= 2 && g.change > 0.3).sort((p, q) => q.change - p.change);
+  const shot = shotCands[0] || null;
   // Boxen: oben/unten eng, links Platz fuer eine weitere Ziffer, rechts etwas Rand
   const box = (g, { left = 0.25, digit = null } = {}) => {
     if (!g) return null;
@@ -154,6 +167,9 @@ export function findFields(imgs) {
     away: box(away, { left: scoreLeft(away) }),
     clock: box(clock, { left: clock && clock.n < 4 ? 1.2 : 0.25 }),
     period: box(period, { left: 0.5 }),
+    foulsHome: box(fouls?.a, { left: 0.35 }),
+    foulsAway: box(fouls?.b, { left: 0.35 }),
+    shot: box(shot, { left: scoreLeft(shot) }),
     debug: { groups: groups.map((g) => ({ x: g.x0, y: g.y0, w: g.gw, h: g.gh, n: g.n, change: +g.change.toFixed(3) })) },
   };
 }

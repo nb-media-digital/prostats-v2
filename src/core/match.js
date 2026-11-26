@@ -90,6 +90,9 @@ export function matchEvents({ changes, report = null, swap = false, samples = []
       r.clock = formatClock(nearest(samples, r.t, 'clock') ?? '');
       const p = nearest(samples, r.t, 'period');
       if (!r.viertel && p) r.viertel = p;
+      const sh = nearest(samples, r.t, 'shot'), fh = nearest(samples, r.t, 'foulsHome'), fa = nearest(samples, r.t, 'foulsAway');
+      r.shot = sh ?? null;
+      r.fouls = fh !== null || fa !== null ? `${fh ?? '–'}:${fa ?? '–'}` : null;
     }
   });
   return rows;

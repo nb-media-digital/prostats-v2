@@ -8,7 +8,7 @@
 // - typische Lesefehler kennt: verlorene Ziffer (14 -> 4), verwechselte Ziffern (8/0, 9/3/5).
 // Technisch: Viterbi-Suche (bester Pfad durch alle moeglichen Staende).
 
-export const IDX = { t: 0, home: 1, away: 2, clock: 3, period: 4 };
+export const IDX = { t: 0, home: 1, away: 2, clock: 3, period: 4, foulsHome: 6, foulsAway: 7, shot: 8 };
 
 // Ziffern, die die Erkennung leicht verwechselt
 const CONFUSABLE = new Set(['08', '80', '09', '90', '89', '98', '39', '93', '59', '95', '38', '83', '68', '86', '56', '65', '06', '60', '17', '71', '35', '53', '28', '82', '47', '74', '45', '54', '14', '41']);
@@ -34,7 +34,10 @@ const NULL_COST = 0.6;
 // Neuere Scans speichern je Ablesung in samples[t][5] = { h, a, c, p } pro Feld einen Text:
 // je Ziffernplatz 11 Zeichen (0–9, leer) = "wie unwahrscheinlich" (-ln p, in Schritten von 0,35, Basis 36).
 // Damit kann der Verlauf abwaegen ("eher 36, vielleicht 38") statt nur eine Ablesung zu kennen.
-const PKEY = { home: 'h', away: 'a', clock: 'c', period: 'p' };
+const PKEY = { home: 'h', away: 'a', clock: 'c', period: 'p', foulsHome: 'fh', foulsAway: 'fa', shot: 's' };
+// Hoechstkosten je Bild: Passt eine Ablesung zu gar nichts (Tafel verdeckt, Kamera verschoben, Spieler davor),
+// zaehlt sie wie "nicht lesbar" – sie kann dann keinen falschen Stand erzwingen.
+const OCC = 3;
 const CH = '0123456789x';
 const CAP = 5;
 export function probsOf(sample, key) {
@@ -99,12 +102,12 @@ export function decodeScore(samples, key, { allowed = null } = {}) {
     return d <= 3 ? 2.5 : d <= 6 ? 5.5 : 8;
   };
   // Punkte werden im Spiel nie weniger. Eine echte Korrektur am Kampfgericht ist selten -> sehr teuer.
-  const DOWN = hasP ? 30 : 14, NEAR = allowed?.length ? 3 : 6;
+  const DOWN = hasP ? 400 : 14, NEAR = allowed?.length ? 3 : 6;
   let D = new Float64Array(S), N = new Float64Array(S);
   const back = new Int16Array(T * S);
   const obsCost = (t, j) => {
     const P = probsOf(samples[t], key);
-    if (P) { const v = strs[j]; return v.length > P.length ? CAP * P.length : 0.8 * patternCost(P, v.padStart(P.length, 'x')); }
+    if (P) { const v = strs[j]; return v.length > P.length ? OCC : Math.min(OCC, 0.8 * patternCost(P, v.padStart(P.length, 'x'))); }
     const o = samples[t][k]; return Number.isFinite(o) ? readingCost(String(o), strs[j]) : NULL_COST;
   };
   for (let j = 0; j < S; j++) D[j] = obsCost(0, j) + values[j] * 0.02; // leicht bevorzugt: Start bei kleinen Werten
@@ -121,7 +124,11 @@ export function decodeScore(samples, key, { allowed = null } = {}) {
       let best = D[j], bi = j;                                         // bleibt
       for (let i = Math.max(0, j - NEAR); i < j; i++) { const c = D[i] + up(i, j); if (c < best) { best = c; bi = i; } }
       if (j - NEAR - 1 >= 0) { const i = preI[j - NEAR - 1], c = D[i] + (allowed?.length ? up(i, j) : (hasP ? 12 : 8) + 0.15 * (values[j] - values[i])); if (c < best) { best = c; bi = i; } }
-      if (j + 1 < S) { const i = sufI[j + 1], c = D[i] + DOWN; if (c < best) { best = c; bi = i; } }
+      if (hasP && !allowed?.length) {
+        // Korrektur am Kampfgericht: hoechstens 3 Punkte zurueck und nur, wenn es minutenlang so bleibt
+        // (verdeckte Tafel oder verschobene Kamera erzeugen sonst falsche Rueckspruenge)
+        for (let i = j + 1; i <= Math.min(S - 1, j + 3); i++) { const c = D[i] + DOWN; if (c < best) { best = c; bi = i; } }
+      } else if (j + 1 < S) { const i = sufI[j + 1], c = D[i] + DOWN; if (c < best) { best = c; bi = i; } }
       N[j] = best + obsCost(t, j);
       back[t * S + j] = bi;
     }
@@ -141,7 +148,9 @@ export function decodeScore(samples, key, { allowed = null } = {}) {
     for (let u = t; u < Math.min(T, t + 8) && path[u] === path[t]; u++) { const o = samples[u][k]; if (Number.isFinite(o)) { seen++; if (o === to) agree++; } }
     changes.push({ t: samples[t][0], from, to, flag: to < from ? 'korrektur' : (to - from > 3 ? 'sprung' : null), support: seen ? agree / seen : 0 });
   }
-  return { start: values[path[0]], changes, path: path.map((p) => values[p]) };
+  // Bilder, zu denen der Stand gar nicht passt (verdeckt/unlesbar)
+  const blocked = hasP ? path.map((p, t) => obsCost(t, p) >= OCC - 1e-9) : path.map((_, t) => !Number.isFinite(samples[t][k]));
+  return { start: values[path[0]], changes, path: path.map((p) => values[p]), blocked };
 }
 
 const cache = new WeakMap();
@@ -185,6 +194,8 @@ function clockPatterns(sec, n) {
   const pats = [];
   const mss = clockText(sec);
   if (mss.length <= n) pats.push(mss.padStart(n, 'x'));
+  // 10:00 bis 19:59: die fuehrende 1 ist oft kaum zu sehen (schmal, am Rand der Box) -> auch ohne sie gueltig
+  if (sec >= 600 && sec < 1200 && mss.length === 4 && n >= 4) pats.push(`x${mss.slice(1)}`);
   if (sec < 60) {
     // letzte Minute "ss.z": Sekunden links, Zehntel dahinter; bei 4 Plaetzen bleibt der rechte dunkel
     const ss = sec >= 10 ? String(sec) : `x${sec}`;          // fuehrende 0 dunkel oder als 0
@@ -210,9 +221,11 @@ export function decodeClockFull(samples, { beam = 48 } = {}) {
   const k = IDX.clock, T = samples.length;
   const has = (t) => samples[t][k] || probsOf(samples[t], 'clock');
   if (!T || !samples.some((_, t) => has(t))) return { text: samples.map(() => null), mode: samples.map(() => null) };
+  // Basketball (FIBA): Viertel 10:00, Verlaengerung 5:00, Pausen-Uhren bis 15:00. Groessere Werte sind fast immer Lesefehler.
+  const prior = (c) => (c <= 600 ? 0 : c <= 900 ? 0.5 : c <= 1200 ? 2 : 6);
   const obsCost = (t, c) => {
     const P = probsOf(samples[t], 'clock');
-    if (P) { let m = CAP * P.length; for (const p of clockPatterns(c, P.length)) m = Math.min(m, patternCost(P, p)); return 0.6 * m; }
+    if (P) { let m = CAP * P.length; for (const p of clockPatterns(c, P.length)) m = Math.min(m, patternCost(P, p)); return Math.min(3.5, 0.6 * m) + prior(c); }
     const o = samples[t][k];
     if (!o) return NULL_COST;
     if (clockReadings(o).includes(c)) return 0;
@@ -228,6 +241,7 @@ export function decodeClockFull(samples, { beam = 48 } = {}) {
       for (const o of opts) { const nx = []; for (const c of combos) for (const ch of o) nx.push(c + ch); combos.splice(0, combos.length, ...nx.slice(0, 16)); }
       for (const c of combos) for (const v of clockReadings(c)) out.add(v);
     }
+    if (out.has(0)) out.add(600);   // "0:00" kann auch 10:00 mit unsichtbarer 1 sein
     return [...out].filter((v) => v <= 3600);
   };
   const steps = [];
@@ -247,7 +261,7 @@ export function decodeClockFull(samples, { beam = 48 } = {}) {
         let tr, m;
         if (Math.abs(fall - dt) <= 1 && fall > 0) { tr = p.mode === 'up' ? 1.5 : 0; m = 'run'; }      // Uhr laeuft
         else if (fall === 0) { tr = p.mode === 'stop' || p.mode === 'jump' ? 0.1 : 0.4; m = 'stop'; } // Uhr steht
-        else if (Math.abs(-fall - dt) <= 1) { tr = p.mode === 'up' ? 0.2 : 2; m = 'up'; }              // zaehlt hoch (Pause)
+        else if (Math.abs(-fall - dt) <= 1) { tr = p.mode === 'up' ? 0.2 : 4; m = 'up'; }              // zaehlt hoch (Pause)
         else if (fall > 0) { tr = 3 + 0.01 * fall; m = 'jump'; }                                        // Sprung runter (Schnitt)
         else { tr = 5; m = 'jump'; }                                                                     // Sprung hoch (neues Viertel)
         const v = p.cost + tr;
@@ -270,23 +284,47 @@ export function decodeClockFull(samples, { beam = 48 } = {}) {
 /** Wie bisher: nur die Uhr-Texte ("915" fuer 9:15). */
 export function decodeClock(samples, opts = {}) { return decodeClockFull(samples, opts).text; }
 
-/** Viertel: steigt nur (1, 2, 3, 4, Verlaengerung), flackernde Ablesungen werden ueberstimmt. */
-export function decodePeriod(samples) {
+/**
+ * Viertelgrenzen aus der Uhr: Die Uhr springt auf 10:00 (Viertel) bzw. 5:00 (Verlaengerung) hoch,
+ * nachdem sie vorher (fast) abgelaufen war. Rueckgabe: Indizes der Samples, an denen ein neues Viertel beginnt.
+ */
+export function periodStarts(samples, clock = decodeClockFull(samples)) {
+  const sec = (txt) => (txt ? parseInt(txt.slice(0, -2) || '0', 10) * 60 + parseInt(txt.slice(-2), 10) : null);
+  const out = [];
+  let low = false, lastStart = -Infinity;
+  for (let t = 0; t < samples.length; t++) {
+    const c = sec(clock.text[t]);
+    if (c === null) continue;
+    if (c <= 90) low = true;                                  // Uhr war (fast) abgelaufen
+    if (low && (Math.abs(c - 600) <= 2 || Math.abs(c - 300) <= 2) && samples[t][0] - lastStart > 120) {
+      out.push(t); low = false; lastStart = samples[t][0];
+    }
+  }
+  return out;
+}
+
+/** Viertel: steigt nur (1, 2, 3, 4, Verlaengerung). Nutzt die Viertel-Anzeige und die Spruenge der Uhr. */
+export function decodePeriod(samples, { starts = null } = {}) {
   const k = IDX.period, T = samples.length, V = 9;
-  if (!T || !samples.some((s) => s[k] || probsOf(s, 'period'))) return samples.map(() => null);
+  if (!T) return [];
+  const hasObs = samples.some((s) => s[k] || probsOf(s, 'period'));
+  const boundary = new Set(starts || []);
+  if (!hasObs && !boundary.size) return samples.map(() => null);
   const obs = (t, v) => {
     const P = probsOf(samples[t], 'period');
-    if (P) return patternCost(P, String(v).padStart(P.length, 'x'));
+    if (P) return Math.min(OCC, patternCost(P, String(v).padStart(P.length, 'x')));
     const o = samples[t][k];
     return o ? (+o === v ? 0 : 1.5) : 0.3;
   };
-  let D = Array.from({ length: V }, (_, i) => obs(0, i + 1) + i * 0.5);
+  let D = Array.from({ length: V }, (_, i) => obs(0, i + 1) + i * 0.8);
   const back = [];
   for (let t = 1; t < T; t++) {
     const N = [], B = [];
+    const up1 = boundary.has(t) ? 0 : hasObs ? 4 : 1e6;          // ohne Anzeige: nur an Uhr-Spruengen
+    const stay = boundary.has(t) && !hasObs ? 1e6 : boundary.has(t) ? 1.5 : 0;
     for (let j = 0; j < V; j++) {
-      let best = D[j], bi = j;
-      if (j > 0 && D[j - 1] + 4 < best) { best = D[j - 1] + 4; bi = j - 1; }
+      let best = D[j] + stay, bi = j;
+      if (j > 0 && D[j - 1] + up1 < best) { best = D[j - 1] + up1; bi = j - 1; }
       for (let i = 0; i < j - 1; i++) if (D[i] + 10 < best) { best = D[i] + 10; bi = i; }
       for (let i = j + 1; i < V; i++) if (D[i] + 14 < best) { best = D[i] + 14; bi = i; }
       N.push(best + obs(t, j + 1)); B.push(bi);
@@ -299,10 +337,125 @@ export function decodePeriod(samples) {
   return out;
 }
 
-/** Samples mit geglaetteten Werten (fuer Anzeige und Abgleich). [t, heim, gast, uhr, viertel, uhr-modus] */
+/**
+ * Teamfouls: steigen im Viertel nur (meist um 1), zu Beginn eines Viertels zurueck auf 0.
+ * key: 'foulsHome' | 'foulsAway'. starts: Viertelanfaenge (Sample-Indizes).
+ */
+export function decodeFouls(samples, key, { starts = [] } = {}) {
+  const T = samples.length, V = 10;
+  if (!T || !samples.some((s) => probsOf(s, key))) return samples.map(() => null);
+  const boundary = new Set(starts);
+  const obs = (t, v) => { const P = probsOf(samples[t], key); return P ? Math.min(OCC, 0.8 * patternCost(P, String(v).padStart(P.length, 'x'))) : 0; };
+  let D = Array.from({ length: V }, (_, v) => obs(0, v) + v * 0.3);
+  const back = [];
+  for (let t = 1; t < T; t++) {
+    const N = [], B = [], reset = boundary.has(t) ? 0.5 : 12;
+    for (let v = 0; v < V; v++) {
+      let best = D[v], bi = v;
+      if (v > 0 && D[v - 1] + 3 < best) { best = D[v - 1] + 3; bi = v - 1; }
+      if (v > 1 && D[v - 2] + 7 < best) { best = D[v - 2] + 7; bi = v - 2; }
+      if (v === 0) for (let i = 1; i < V; i++) if (D[i] + reset < best) { best = D[i] + reset; bi = i; }
+      if (v > 0) for (let i = v + 1; i < V; i++) if (D[i] + 25 < best) { best = D[i] + 25; bi = i; }   // Korrektur
+      N.push(best + obs(t, v)); B.push(bi);
+    }
+    D = N; back.push(B);
+  }
+  let j = D.indexOf(Math.min(...D));
+  const out = new Array(T);
+  for (let t = T - 1; t >= 0; t--) { out[t] = j; if (t) j = back[t - 1][j]; }
+  return out;
+}
+
+/**
+ * 24-Sekunden-Uhr: laeuft im Videotakt runter oder steht, springt auf 24 oder 14 zurueck,
+ * ist aus (dunkel), wenn weniger als 24 s Spielzeit uebrig sind. Rueckgabe: Sekunden je Sample oder null (aus).
+ */
+export function decodeShot(samples) {
+  const T = samples.length, OFF = 25;
+  if (!T || !samples.some((s) => probsOf(s, 'shot'))) return samples.map(() => null);
+  const obs = (t, v) => {
+    const P = probsOf(samples[t], 'shot');
+    if (!P) return 0;
+    if (v === OFF) return Math.min(OCC, 0.8 * patternCost(P, 'x'.repeat(P.length)));
+    const txt = String(v);
+    let m = patternCost(P, txt.padStart(P.length, 'x'));
+    if (v < 10 && P.length >= 2) m = Math.min(m, patternCost(P, `0${v}`.padStart(P.length, 'x')));
+    return Math.min(OCC, 0.8 * m);
+  };
+  let D = Array.from({ length: OFF + 1 }, (_, v) => obs(0, v));
+  const back = [];
+  for (let t = 1; t < T; t++) {
+    const dt = Math.max(1, Math.round(samples[t][0] - samples[t - 1][0]));
+    const N = [], B = [];
+    for (let v = 0; v <= OFF; v++) {
+      let best = D[v] + (v === OFF ? 0 : 0.3), bi = v;                      // steht / bleibt aus
+      for (const d of [dt - 1, dt, dt + 1]) { const u = v + d; if (d > 0 && u <= 24 && D[u] < best) { best = D[u]; bi = u; } } // laeuft
+      if (v === 24 || v === 14) for (let u = 0; u <= OFF; u++) if (u !== v && D[u] + 1 < best) { best = D[u] + 1; bi = u; } // Reset
+      if (v === OFF) for (let u = 0; u <= 24; u++) if (D[u] + 2 < best) { best = D[u] + 2; bi = u; } // geht aus
+      for (let u = 0; u <= OFF; u++) if (D[u] + 5 < best) { best = D[u] + 5; bi = u; }            // sonstiger Sprung
+      N.push(best + obs(t, v)); B.push(bi);
+    }
+    D = N; back.push(B);
+  }
+  let j = D.indexOf(Math.min(...D));
+  const out = new Array(T);
+  for (let t = T - 1; t >= 0; t--) { out[t] = j === OFF ? null : j; if (t) j = back[t - 1][j]; }
+  return out;
+}
+
+/**
+ * Unterbrechungen aus der Spieluhr: Auszeit (Uhr steht lange mitten im Viertel) und Pause
+ * (Uhr bei 0:00 oder zaehlt hoch, zwischen den Vierteln). Rueckgabe: [{ from, to, kind: 'auszeit'|'pause' }]
+ */
+export function findBreaks(samples, clock = decodeClockFull(samples), { minTimeout = 50 } = {}) {
+  const sec = (txt) => (txt ? parseInt(txt.slice(0, -2) || '0', 10) * 60 + parseInt(txt.slice(-2), 10) : null);
+  const T = samples.length, out = [];
+  // Abschnitte, in denen die Uhr nicht laeuft (einzelne "laeuft"-Ausreisser werden ueberbrueckt)
+  const running = clock.mode.map((m) => m === 'run');
+  for (let i = 1; i < T - 1; i++) if (running[i] && !running[i - 1] && !running[i + 1]) running[i] = false;
+  let i = 0;
+  while (i < T) {
+    if (running[i] || clock.text[i] === null) { i++; continue; }
+    let j = i;
+    while (j + 1 < T && !running[j + 1] && clock.text[j + 1] !== null) j++;
+    const dur = samples[j][0] - samples[i][0];
+    const vals = clock.text.slice(i, j + 1).map(sec);
+    const ups = clock.mode.slice(i, j + 1).filter((m) => m === 'up').length;
+    const zero = vals.filter((v) => v <= 2).length;
+    const mid = vals[Math.floor(vals.length / 2)];
+    if ((zero > vals.length * 0.3 || ups > vals.length * 0.3) && dur >= 30) out.push({ from: samples[i][0], to: samples[j][0], kind: 'pause' });
+    else if (dur >= minTimeout && mid > 0 && mid < 600) out.push({ from: samples[i][0], to: samples[j][0], kind: 'auszeit' });
+    i = j + 1;
+  }
+  return out;
+}
+
+const fullCache = new WeakMap();
+/** Alles auf einmal (gecacht): Punkte, Uhr, Viertel, Teamfouls, 24 s, Unterbrechungen. */
+export function analyse(samples, opts = {}) {
+  const key = `${samples.length}|${opts.allowedHome?.length || 0}|${opts.allowedAway?.length || 0}`;
+  const c = fullCache.get(samples);
+  if (c && c.key === key) return c.res;
+  const sc = scoreChanges(samples, opts), clock = decodeClockFull(samples), starts = periodStarts(samples, clock);
+  const res = {
+    score: sc, clock, starts,
+    period: decodePeriod(samples, { starts }),
+    foulsHome: decodeFouls(samples, 'foulsHome', { starts }),
+    foulsAway: decodeFouls(samples, 'foulsAway', { starts }),
+    shot: decodeShot(samples),
+    breaks: findBreaks(samples, clock),
+  };
+  fullCache.set(samples, { key, res });
+  return res;
+}
+
+/**
+ * Samples mit geglaetteten Werten (fuer Anzeige und Abgleich).
+ * [t, heim, gast, uhr, viertel, uhr-modus, foulsHeim, foulsGast, 24s]
+ */
 export function smoothSamples(samples, opts = {}) {
-  const sc = scoreChanges(samples, opts), clock = decodeClockFull(samples), per = decodePeriod(samples);
-  return samples.map((s, i) => [s[0], sc.home.path[i] ?? null, sc.away.path[i] ?? null, clock.text[i], per[i] ?? null, clock.mode[i]]);
+  const a = analyse(samples, opts);
+  return samples.map((s, i) => [s[0], a.score.home.path[i] ?? null, a.score.away.path[i] ?? null, a.clock.text[i], a.period[i] ?? null, a.clock.mode[i], a.foulsHome[i] ?? null, a.foulsAway[i] ?? null, a.shot[i] ?? null]);
 }
 
 /** Naechste gelesene Spieluhr/Viertel zu einer Videozeit (innerhalb von `win` Sekunden). */
@@ -316,4 +469,24 @@ export function nearest(samples, t, key, win = 3) {
     if (s[k] !== null && s[k] !== undefined && d <= bestD) { best = s[k]; bestD = d; }
   }
   return best;
+}
+
+/**
+ * Videozeit zu einer Spielzeit (Viertel + Restzeit auf der Uhr, z. B. aus einem Play-by-Play).
+ * smoothed: Ergebnis von smoothSamples. sec: Restzeit in Sekunden. Liefert die Videozeit oder null.
+ * Die Uhr steht oft bei derselben Zeit (Freiwuerfe, Auszeit): dann der Moment, in dem sie dort ankam.
+ */
+export function videoTimeFor(smoothed, period, sec) {
+  const s2 = (txt) => (txt ? parseInt(txt.slice(0, -2) || '0', 10) * 60 + parseInt(txt.slice(-2), 10) : null);
+  let best = null, bestD = Infinity;
+  for (let i = 0; i < smoothed.length; i++) {
+    const r = smoothed[i];
+    if (period && r[4] && r[4] !== period) continue;
+    const c = s2(r[3]);
+    if (c === null) continue;
+    const d = Math.abs(c - sec);
+    if (d < bestD || (d === bestD && best !== null && r[0] < best)) { bestD = d; best = r[0] - (c - sec); }
+    if (d === 0 && best !== null) break;                     // erster Zeitpunkt mit genau dieser Uhrzeit
+  }
+  return bestD <= 20 ? best : null;
 }
