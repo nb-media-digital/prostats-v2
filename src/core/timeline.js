@@ -30,7 +30,45 @@ export function readingCost(o, s) {
 }
 const NULL_COST = 0.6;
 
+// ---------- Wahrscheinlichkeiten vom Ziffern-Netz ----------
+// Neuere Scans speichern je Ablesung in samples[t][5] = { h, a, c, p } pro Feld einen Text:
+// je Ziffernplatz 11 Zeichen (0–9, leer) = "wie unwahrscheinlich" (-ln p, in Schritten von 0,35, Basis 36).
+// Damit kann der Verlauf abwaegen ("eher 36, vielleicht 38") statt nur eine Ablesung zu kennen.
+const PKEY = { home: 'h', away: 'a', clock: 'c', period: 'p' };
+const CH = '0123456789x';
+const CAP = 5;
+export function probsOf(sample, key) {
+  const s = sample?.[5]?.[PKEY[key]];
+  if (!s || s.length % 11) return null;
+  const n = s.length / 11, out = [];
+  for (let i = 0; i < n; i++) {
+    const m = {};
+    for (let j = 0; j < 11; j++) m[CH[j]] = Math.min(CAP, parseInt(s[i * 11 + j], 36) * 0.35);
+    out.push(m);
+  }
+  return out;
+}
+/** Kosten eines Musters (z. B. "x915", "?" = beliebige Ziffer) fuer die Platz-Wahrscheinlichkeiten. */
+function patternCost(P, pat) {
+  if (pat.length !== P.length) return CAP * P.length;
+  let c = 0;
+  for (let i = 0; i < pat.length; i++) {
+    const ch = pat[i];
+    if (ch === '?') { let m = CAP; for (let d = 0; d < 10; d++) m = Math.min(m, P[i][d]); c += m; }
+    else c += P[i][ch];
+  }
+  return c;
+}
+
 // ---------- Punkte ----------
+
+function bestValue(P) {
+  if (!P) return null;
+  let txt = '';
+  for (const m of P) { let b = 'x'; for (const ch of CH) if (m[ch] < m[b]) b = ch; txt += b; }
+  const t = txt.replace(/^x+/, '');
+  return t && !t.includes('x') ? parseInt(t, 10) : null;
+}
 
 /**
  * Bester steigender Punkteverlauf fuer ein Team.
@@ -40,11 +78,13 @@ const NULL_COST = 0.6;
 export function decodeScore(samples, key, { allowed = null } = {}) {
   const k = IDX[key], T = samples.length;
   if (!T) return { start: null, changes: [], path: [] };
+  const hasP = samples.some((s) => probsOf(s, key));
   let values;
   if (allowed?.length) values = [...new Set([0, ...allowed])].sort((a, b) => a - b);
   else {
     const counts = new Map();
     for (const s of samples) if (Number.isFinite(s[k])) counts.set(s[k], (counts.get(s[k]) || 0) + 1);
+    for (const s of samples) { const v = bestValue(probsOf(s, key)); if (v !== null) counts.set(v, (counts.get(v) || 0) + 1); }
     let max = 0;
     for (const [v, n] of counts) if (n >= 2 && v > max) max = v;
     max = Math.min(250, max + 3);
@@ -55,12 +95,18 @@ export function decodeScore(samples, key, { allowed = null } = {}) {
   const up = (i, j) => {
     if (allowed?.length) { const n = j - i; return n === 1 ? 2 : 5 + 3 * (n - 2); }
     const d = values[j] - values[i];
+    if (hasP) return d <= 3 ? 4 : d <= 6 ? 9 : 12;
     return d <= 3 ? 2.5 : d <= 6 ? 5.5 : 8;
   };
-  const DOWN = 14, NEAR = allowed?.length ? 3 : 6;
+  // Punkte werden im Spiel nie weniger. Eine echte Korrektur am Kampfgericht ist selten -> sehr teuer.
+  const DOWN = hasP ? 30 : 14, NEAR = allowed?.length ? 3 : 6;
   let D = new Float64Array(S), N = new Float64Array(S);
   const back = new Int16Array(T * S);
-  const obsCost = (t, j) => { const o = samples[t][k]; return Number.isFinite(o) ? readingCost(String(o), strs[j]) : NULL_COST; };
+  const obsCost = (t, j) => {
+    const P = probsOf(samples[t], key);
+    if (P) { const v = strs[j]; return v.length > P.length ? CAP * P.length : 0.8 * patternCost(P, v.padStart(P.length, 'x')); }
+    const o = samples[t][k]; return Number.isFinite(o) ? readingCost(String(o), strs[j]) : NULL_COST;
+  };
   for (let j = 0; j < S; j++) D[j] = obsCost(0, j) + values[j] * 0.02; // leicht bevorzugt: Start bei kleinen Werten
   const pre = new Float64Array(S), preI = new Int16Array(S), suf = new Float64Array(S), sufI = new Int16Array(S);
   for (let t = 1; t < T; t++) {
@@ -74,7 +120,7 @@ export function decodeScore(samples, key, { allowed = null } = {}) {
     for (let j = 0; j < S; j++) {
       let best = D[j], bi = j;                                         // bleibt
       for (let i = Math.max(0, j - NEAR); i < j; i++) { const c = D[i] + up(i, j); if (c < best) { best = c; bi = i; } }
-      if (j - NEAR - 1 >= 0) { const i = preI[j - NEAR - 1], c = D[i] + (allowed?.length ? up(i, j) : 8 + 0.15 * (values[j] - values[i])); if (c < best) { best = c; bi = i; } }
+      if (j - NEAR - 1 >= 0) { const i = preI[j - NEAR - 1], c = D[i] + (allowed?.length ? up(i, j) : (hasP ? 12 : 8) + 0.15 * (values[j] - values[i])); if (c < best) { best = c; bi = i; } }
       if (j + 1 < S) { const i = sufI[j + 1], c = D[i] + DOWN; if (c < best) { best = c; bi = i; } }
       N[j] = best + obsCost(t, j);
       back[t * S + j] = bi;
@@ -112,69 +158,151 @@ export function scoreChanges(samples, { allowedHome = null, allowedAway = null }
 // ---------- Spieluhr ----------
 
 const clockText = (sec) => `${Math.floor(sec / 60)}${String(sec % 60).padStart(2, '0')}`;
-function parseClock(txt) {
-  if (!txt || !/^\d{3,4}$/.test(txt)) return null;
-  const m = parseInt(txt.slice(0, -2), 10), s = parseInt(txt.slice(-2), 10);
-  return s < 60 ? m * 60 + s : null;
+const pad2 = (n) => String(n).padStart(2, '0');
+
+/**
+ * Moegliche Bedeutungen einer Uhr-Ablesung in Sekunden.
+ * Ablesung mit Platzangaben ("x915" = 9:15, "1000" = 10:00, "552x" = 55,2 s in der letzten Minute)
+ * oder alt ohne Plaetze ("915").
+ */
+export function clockReadings(raw) {
+  if (!raw) return [];
+  const out = new Set();
+  if (/^[\dx]+$/.test(raw) && raw.includes('x')) {
+    // letzte Minute: Sekunden.Zehntel, linksbuendig ("552x" oder "x52x" fuer 5,2 s)
+    const m = raw.match(/^x?(\d{1,2})(\d)x+$/);
+    if (m) out.add(parseInt(m[1], 10));
+  }
+  const d = raw.replace(/x/g, '');
+  if (/^\d{3,4}$/.test(d)) { const mm = parseInt(d.slice(0, -2), 10), ss = parseInt(d.slice(-2), 10); if (ss < 60) out.add(mm * 60 + ss); }
+  if (/^\d{2,3}$/.test(d)) { const ss = parseInt(d.slice(0, 2), 10); if (ss < 60) out.add(ss); } // 55.2 ohne Plaetze
+  if (/^\d{2,3}$/.test(d)) { const v = parseInt(`1${d.padStart(3, '0')}`.slice(-4), 10); const mm = Math.floor(v / 100), ss = v % 100; if (ss < 60) out.add(mm * 60 + ss); } // verlorene 1 vorne (10:00 -> 0:00)
+  return [...out];
+}
+
+/** Anzeige-Muster einer Uhrzeit fuer n Ziffernplaetze: m:ss rechtsbuendig, in der letzten Minute auch ss.z */
+function clockPatterns(sec, n) {
+  const pats = [];
+  const mss = clockText(sec);
+  if (mss.length <= n) pats.push(mss.padStart(n, 'x'));
+  if (sec < 60) {
+    // letzte Minute "ss.z": Sekunden links, Zehntel dahinter; bei 4 Plaetzen bleibt der rechte dunkel
+    const ss = sec >= 10 ? String(sec) : `x${sec}`;          // fuehrende 0 dunkel oder als 0
+    for (const s2 of new Set([ss, pad2(sec)])) {
+      const p = `${s2}?`;
+      if (p.length < n) pats.push(p.padEnd(n, 'x'));
+      else if (p.length === n) pats.push(p);
+    }
+  }
+  return pats;
 }
 
 /**
- * Glaettet die Spieluhr: laeuft rueckwaerts im Takt der Videozeit oder steht,
- * springt nur selten (neues Viertel). Flackernde Einzelbilder werden ueberstimmt.
- * Rueckgabe: Array mit Uhr-Text je Sample (z. B. "915" fuer 9:15) oder null.
+ * Glaettet die Spieluhr. Die Uhr kann
+ * - im Takt der Videozeit rueckwaerts laufen (Spiel laeuft),
+ * - stehen (Unterbrechung),
+ * - vorwaerts laufen (Pausen-/Auszeit-Zaehler, z. B. nach Viertelende 0:00, 0:01, ...),
+ * - springen (neues Viertel 10:00, Halbzeit, Schnitt im Video) – das kostet.
+ * Flackernde Einzelbilder werden ueberstimmt; in der letzten Minute wird "55.2" als 55 s verstanden.
+ * Rueckgabe: { text: ["915", ...] (wie bisher), mode: ['run'|'stop'|'up'|'jump', ...] }
  */
-export function decodeClock(samples, { beam = 40 } = {}) {
+export function decodeClockFull(samples, { beam = 48 } = {}) {
   const k = IDX.clock, T = samples.length;
-  if (!T || !samples.some((s) => s[k])) return samples.map(() => null);
-  const steps = []; // je Zeitpunkt: [{ c, cost, prev }]
-  const obsCost = (t, c) => { const o = samples[t][k]; return o ? readingCost(o, clockText(c)) : NULL_COST; };
-  const seeds = (t) => {
-    const o = samples[t][k], out = [];
-    const v = parseClock(o);
-    if (v !== null) out.push(v);
-    if (o && o.length >= 2) { const v2 = parseClock(`5${o}`); if (v2 !== null) out.push(v2); } // verlorene fuehrende Ziffer
-    return out;
+  const has = (t) => samples[t][k] || probsOf(samples[t], 'clock');
+  if (!T || !samples.some((_, t) => has(t))) return { text: samples.map(() => null), mode: samples.map(() => null) };
+  const obsCost = (t, c) => {
+    const P = probsOf(samples[t], 'clock');
+    if (P) { let m = CAP * P.length; for (const p of clockPatterns(c, P.length)) m = Math.min(m, patternCost(P, p)); return 0.6 * m; }
+    const o = samples[t][k];
+    if (!o) return NULL_COST;
+    if (clockReadings(o).includes(c)) return 0;
+    return readingCost(o.replace(/x/g, ''), clockText(c));
   };
+  const seeds = (t) => {
+    const out = new Set(clockReadings(samples[t][k]));
+    const P = probsOf(samples[t], 'clock');
+    if (P) {
+      // beste und zweitbeste Lesart je Platz
+      const opts = P.map((m) => Object.keys(m).sort((a, b) => m[a] - m[b]).slice(0, 2));
+      const combos = [''];
+      for (const o of opts) { const nx = []; for (const c of combos) for (const ch of o) nx.push(c + ch); combos.splice(0, combos.length, ...nx.slice(0, 16)); }
+      for (const c of combos) for (const v of clockReadings(c)) out.add(v);
+    }
+    return [...out].filter((v) => v <= 3600);
+  };
+  const steps = [];
   let cur = [];
-  for (const c of new Set(seeds(0))) cur.push({ c, cost: obsCost(0, c), prev: -1 });
-  if (!cur.length) cur.push({ c: 600, cost: NULL_COST + 3, prev: -1 });
+  for (const c of new Set(seeds(0))) cur.push({ c, cost: obsCost(0, c), prev: -1, mode: 'jump' });
+  if (!cur.length) cur.push({ c: 600, cost: NULL_COST + 3, prev: -1, mode: 'jump' });
   steps.push(cur);
   for (let t = 1; t < T; t++) {
     const dt = Math.max(1, Math.round(samples[t][0] - samples[t - 1][0]));
     const cand = new Set(seeds(t));
-    for (const p of cur) { cand.add(p.c); for (const d of [dt - 1, dt, dt + 1]) if (p.c - d >= 0) cand.add(p.c - d); }
+    for (const p of cur) { cand.add(p.c); for (const d of [dt - 1, dt, dt + 1]) { if (p.c - d >= 0) cand.add(p.c - d); cand.add(p.c + d); } }
     const next = [];
     for (const c of cand) {
-      let best = Infinity, bi = -1;
+      let best = Infinity, bi = -1, bm = 'stop';
       cur.forEach((p, i) => {
         const fall = p.c - c;
-        let tr;
-        if (fall === 0) tr = 0.4;                          // Uhr steht
-        else if (Math.abs(fall - dt) <= 1) tr = 0;          // Uhr laeuft
-        else if (fall > 0) tr = 3 + 0.01 * fall;            // Sprung nach unten (Bildausfall)
-        else tr = 6;                                        // Sprung nach oben (neues Viertel, Korrektur)
+        let tr, m;
+        if (Math.abs(fall - dt) <= 1 && fall > 0) { tr = p.mode === 'up' ? 1.5 : 0; m = 'run'; }      // Uhr laeuft
+        else if (fall === 0) { tr = p.mode === 'stop' || p.mode === 'jump' ? 0.1 : 0.4; m = 'stop'; } // Uhr steht
+        else if (Math.abs(-fall - dt) <= 1) { tr = p.mode === 'up' ? 0.2 : 2; m = 'up'; }              // zaehlt hoch (Pause)
+        else if (fall > 0) { tr = 3 + 0.01 * fall; m = 'jump'; }                                        // Sprung runter (Schnitt)
+        else { tr = 5; m = 'jump'; }                                                                     // Sprung hoch (neues Viertel)
         const v = p.cost + tr;
-        if (v < best) { best = v; bi = i; }
+        if (v < best) { best = v; bi = i; bm = m; }
       });
-      next.push({ c, cost: best + obsCost(t, c), prev: bi });
+      next.push({ c, cost: best + obsCost(t, c), prev: bi, mode: bm });
     }
     next.sort((a, b) => a.cost - b.cost);
     cur = next.slice(0, beam);
     steps.push(cur);
   }
-  const out = new Array(T);
+  const text = new Array(T), mode = new Array(T);
   let idx = 0;
-  for (let t = T - 1; t >= 0; t--) { const e = steps[t][idx]; out[t] = clockText(e.c); idx = e.prev; }
-  // Wo nie eine Uhr zu sehen war, nichts erfinden
+  for (let t = T - 1; t >= 0; t--) { const e = steps[t][idx]; text[t] = clockText(e.c); mode[t] = e.mode; idx = e.prev; }
   let seen = false;
-  for (let t = 0; t < T; t++) { if (samples[t][k]) seen = true; if (!seen) out[t] = null; }
+  for (let t = 0; t < T; t++) { if (has(t)) seen = true; if (!seen) { text[t] = null; mode[t] = null; } }
+  return { text, mode };
+}
+
+/** Wie bisher: nur die Uhr-Texte ("915" fuer 9:15). */
+export function decodeClock(samples, opts = {}) { return decodeClockFull(samples, opts).text; }
+
+/** Viertel: steigt nur (1, 2, 3, 4, Verlaengerung), flackernde Ablesungen werden ueberstimmt. */
+export function decodePeriod(samples) {
+  const k = IDX.period, T = samples.length, V = 9;
+  if (!T || !samples.some((s) => s[k] || probsOf(s, 'period'))) return samples.map(() => null);
+  const obs = (t, v) => {
+    const P = probsOf(samples[t], 'period');
+    if (P) return patternCost(P, String(v).padStart(P.length, 'x'));
+    const o = samples[t][k];
+    return o ? (+o === v ? 0 : 1.5) : 0.3;
+  };
+  let D = Array.from({ length: V }, (_, i) => obs(0, i + 1) + i * 0.5);
+  const back = [];
+  for (let t = 1; t < T; t++) {
+    const N = [], B = [];
+    for (let j = 0; j < V; j++) {
+      let best = D[j], bi = j;
+      if (j > 0 && D[j - 1] + 4 < best) { best = D[j - 1] + 4; bi = j - 1; }
+      for (let i = 0; i < j - 1; i++) if (D[i] + 10 < best) { best = D[i] + 10; bi = i; }
+      for (let i = j + 1; i < V; i++) if (D[i] + 14 < best) { best = D[i] + 14; bi = i; }
+      N.push(best + obs(t, j + 1)); B.push(bi);
+    }
+    D = N; back.push(B);
+  }
+  let j = D.indexOf(Math.min(...D));
+  const out = new Array(T);
+  for (let t = T - 1; t >= 0; t--) { out[t] = j + 1; if (t) j = back[t - 1][j]; }
   return out;
 }
 
-/** Samples mit geglaetteten Werten (fuer Anzeige und Abgleich). */
+/** Samples mit geglaetteten Werten (fuer Anzeige und Abgleich). [t, heim, gast, uhr, viertel, uhr-modus] */
 export function smoothSamples(samples, opts = {}) {
-  const sc = scoreChanges(samples, opts), clock = decodeClock(samples);
-  return samples.map((s, i) => [s[0], sc.home.path[i] ?? null, sc.away.path[i] ?? null, clock[i], s[4] ?? null]);
+  const sc = scoreChanges(samples, opts), clock = decodeClockFull(samples), per = decodePeriod(samples);
+  return samples.map((s, i) => [s[0], sc.home.path[i] ?? null, sc.away.path[i] ?? null, clock.text[i], per[i] ?? null, clock.mode[i]]);
 }
 
 /** Naechste gelesene Spieluhr/Viertel zu einer Videozeit (innerhalb von `win` Sekunden). */
