@@ -77,7 +77,10 @@ export async function readPbpVideo(file, { onProgress = () => {}, preview = null
   const kick = () => { if (!ocrRunning) ocrRunning = runOcr().finally(() => { ocrRunning = null; if (queue.length) kick(); }); };
 
   const onFrame = () => {
-    wctx.drawImage(video, 0, 0, W, H);
+    // erst das ganze Bild in voller Aufloesung festhalten, dann daraus verkleinern: so passen Zerlegung und
+    // Ausschnitte immer zum selben Bild (das Video laeuft waehrenddessen weiter)
+    bctx.drawImage(video, 0, 0, VW, VH);
+    wctx.drawImage(big, 0, 0, W, H);
     const img = wctx.getImageData(0, 0, W, H);
     const seg = segmentFrame(img);
     const items = seg.items
@@ -85,7 +88,6 @@ export async function readPbpVideo(file, { onProgress = () => {}, preview = null
       .map((it) => ({ ...it, fp: fingerprint(img, it.y0, it.y1) }));
     const neu = st.add(items);
     if (!neu.length) return;
-    bctx.drawImage(video, 0, 0, VW, VH);
     for (const { index, item } of neu) {
       const y0 = item.y0 / sc, y1 = item.y1 / sc;
       if (item.kind === 'sep') queue.push({ index, kind: 'sep', c: crop(VW * 0.1, y0, VW * 0.9, y1) });
