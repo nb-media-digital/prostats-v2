@@ -1,7 +1,7 @@
 // Ganzes simuliertes Spiel (4 Viertel) mit den Wahrscheinlichkeiten, wie sie das Netz liefert:
 // Auszeiten, Viertelpausen (Uhr bei 0:00, zaehlt hoch), 10:00 ohne sichtbare 1, ein Stueck mit verschobener
 // Kamera (Tafel zeigt Unsinn) und Teamfouls. Prueft: keine falschen Rueckspruenge, Viertel, Auszeiten, Uhr.
-import { analyse } from '../src/core/timeline.js';
+import { accuracy, analyse } from '../src/core/timeline.js';
 
 let seed = Number(process.argv[2] || 11);
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -86,4 +86,10 @@ if (process.env.DBG) {
   const bad = [];
   for (let i = 0; i < T; i++) if (b.score.away.path[i] !== truth[i].as) bad.push(`${i}:${b.score.away.path[i]}/${truth[i].as} c=${b.clock.text[i]} m=${b.clock.mode[i]} q=${b.period[i]}/${truth[i].q}`);
   console.log(bad.length, bad.filter((_, k) => k % 10 === 0).slice(0, 30).join('\n'));
+}
+
+{
+  const acc = accuracy(samples, { pbpHome, pbpAway });
+  console.log(`Genauigkeit gegen Play-by-Play: ${(acc.both * 100).toFixed(1)} % (roh Heim ${(acc.rawHome * 100).toFixed(0)} %, ${acc.n} Bilder)`);
+  if (acc.both < 0.9) process.exitCode = 1;
 }
