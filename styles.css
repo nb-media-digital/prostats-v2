@@ -368,3 +368,7 @@ body.remote-open { overscroll-behavior: none; }
 .rm-btn.wide.running { background: #34C759; color: #0A0E0D; }
 .rm-picker { padding: 10px; border-radius: 18px; background: var(--panel2); display: flex; flex-direction: column; gap: 8px; }
 .rm-picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.remote [hidden] { display: none !important; }
+.remote { max-width: 560px; margin: 0 auto; }
+.rm-btn.wide, .remote > .row .rm-btn { flex: none; }
+.remote > .row .rm-btn { flex: 1; }
