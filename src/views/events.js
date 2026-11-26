@@ -59,6 +59,10 @@ export function eventsPanel(ctx) {
   function renderHead() {
     clear(head);
     const hasScan = !!game.scan?.samples?.length;
+    if (game.calibration?.live) {
+      head.append(h('p', { class: 'hint' }, 'Selbst gezählt: jeder Korb mit Videozeit, Spieluhr und Stand. Boxscore, erweiterte Statistik und Highlights stehen unter „Spielbericht“. Weiter zählen über „✋ Selbst mitzählen“.'),
+        h('div', { class: 'row' }, game.events?.length ? h('button', { class: 'btn', onClick: exportCsv }, 'Export CSV') : null, game.events?.length ? h('button', { class: 'btn', onClick: exportJson }, 'Export JSON') : null));
+    } else {
     head.append(h('p', { class: 'hint' }, game.report
       ? 'Jede Spielstand-Änderung aus dem Video wird über den Stand mit dem Spielbericht verknüpft: Wann aus dem Video, wer aus dem Bericht.'
       : 'Ohne Spielbericht siehst du jeden Korb mit Punkten und Zeit. Lade unter „Spielbericht“ das PDF, dann stehen die Schützen automatisch dabei.'));
@@ -67,6 +71,7 @@ export function eventsPanel(ctx) {
       game.events?.length ? h('button', { class: 'btn', onClick: exportJson }, 'Export JSON') : null,
       game.events?.length ? h('button', { class: 'btn', onClick: exportCsv }, 'Export CSV') : null,
       game.calibration?.training?.length ? h('button', { class: 'btn ghost', title: 'Deine Korrekturen als Datei – schick sie, dann lernt das nächste Update daraus', onClick: () => toast(`${exportTraining(game)} Korrekturen exportiert.`, 'ok') }, `Korrekturen exportieren (${game.calibration.training.length})`) : null));
+    }
     if (!game.events?.length) return;
     const players = new Map();
     for (const r of game.events) if (r.nr) players.set(`${r.side}|${r.nr}`, `${r.side === 'home' ? 'H' : 'G'} #${r.nr} ${r.name || ''}`);

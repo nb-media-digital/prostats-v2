@@ -25,6 +25,7 @@ export function calibratePanel(ctx) {
     const c = structuredClone(calib());
     c.fields = c.fields || {};
     c.fields[key] = { ...(c.fields[key] || {}), ...patch };
+    if (patch.x !== undefined && ctx.video?.videoWidth) c.refT = ctx.video.currentTime;   // Referenzbild fuer den Kamera-Ausgleich
     ctx.save({ calibration: c });
     ctx.redraw();
     ctx.refreshTabs();
@@ -87,6 +88,7 @@ export function calibratePanel(ctx) {
         c.fields[k] = { x: rect.x + b.x * rect.w, y: rect.y + b.y * rect.h, w: b.w * rect.w, h: b.h * rect.h, samples: [], prefer: null, maxDigits: null, layout: null };
         names.push(FIELD_DEFS[k].label);
       }
+      if (ctx.video?.videoWidth) c.refT = ctx.video.currentTime;
       ctx.save({ calibration: c }); ctx.redraw(); ctx.refreshTabs();
       toast(`Gefunden: ${names.join(', ')}. Bitte kurz im Video prüfen, dann läuft der 20-Stellen-Check.`, 'ok');
       finding = false; render();

@@ -5,7 +5,8 @@
 // Alles wird mit Videozeit protokolliert -> Körbe, Highlights und Auswertung in der Spielansicht.
 import * as store from '../store.js';
 import { h, clear, toast, fmtTime, icon } from '../ui/dom.js';
-import { LiveGame, DEFAULT_SETTINGS, clockText, periodLabel, periodSeconds } from '../core/livestate.js';
+import { LiveGame, DEFAULT_SETTINGS, STAT_KINDS, clockText, periodLabel, periodSeconds } from '../core/livestate.js';
+import { boxScore, fmtMin } from '../core/boxscore.js';
 import { drawBoard } from '../core/board-draw.js';
 import { fileCache } from '../core/files.js';
 
@@ -16,6 +17,8 @@ const ico = {
   undo: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg>',
   gear: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M19.4 13a7.5 7.5 0 000-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 00-1.7-1L15 3.5h-4l-.4 2.5a7.6 7.6 0 00-1.7 1l-2.4-1-2 3.4L6.6 11a7.5 7.5 0 000 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 001.7 1l.4 2.5h4l.4-2.5a7.6 7.6 0 001.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z" transform="translate(-1 0)"/></svg>',
   more: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
+  stats: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M4 20h3V10H4zM10.5 20h3V4h-3zM17 20h3v-7h-3z"/></svg>',
+  remote: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M12 17.5h.01"/></svg>',
   play: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M6 4h4.5v16H6zM13.5 4H18v16h-4.5z"/></svg>',
   close: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
@@ -59,15 +62,37 @@ export async function renderLive(root, id, mode = 'kamera') {
   const now = () => (isVideo ? video.currentTime : (rec ? recTime() : null));
   const vibrate = (ms = 12) => { try { navigator.vibrate?.(ms); } catch { /* egal */ } };
 
-  function addPts(side, pts) {
-    lg.score(side, pts, now());
+  function addPts(side, pts, nr = null, ask = true) {
+    const e = lg.score(side, pts, now(), nr);
     if (lg.settings.animate) flash[side] = 0.0001;
-    vibrate(); save(); paint();
+    vibrate(); changed();
+    if (ask && nr === null && lg.settings.askPlayer && lg.rosters[side]?.length) askPlayer(side, e);
   }
   function undo(side) {
     const e = lg.undo(side);
     if (!e) return toast('Nichts zum Zurücknehmen.', 'info');
-    vibrate(25); save(); paint();
+    vibrate(25); changed();
+  }
+  /** Nach jeder Änderung: speichern, zeichnen, Fernbedienung informieren, offene Ansichten auffrischen. */
+  function changed() { save(); paint(); sendState(); if (!more.hidden) renderMore(); if (statsOpen) renderStats(); }
+
+  // ---------- Spieler antippen (nach +1/+2/+3) ----------
+  const picker = h('div', { class: 'lv-picker', hidden: true });
+  let pickTimer = null;
+  function sortedRoster(side) {
+    const on = lg.state.onCourt[side] || [];
+    return (lg.rosters[side] || []).slice().sort((a, b) => (on.includes(b.nr) - on.includes(a.nr)) || a.nr - b.nr);
+  }
+  function askPlayer(side, entry) {
+    clearTimeout(pickTimer);
+    clear(picker);
+    const name = side === 'home' ? lg.settings.homeName : lg.settings.awayName;
+    picker.append(h('span', { class: 'small' }, `+${entry.value} ${name} – wer?`),
+      ...sortedRoster(side).map((p) => h('button', { class: `pick${(lg.state.onCourt[side] || []).includes(p.nr) ? ' on' : ''}`, title: p.name,
+        onClick: () => { lg.assign(entry.id, p.nr); picker.hidden = true; vibrate(); changed(); } }, String(p.nr))),
+      h('button', { class: 'pick skip', 'aria-label': 'Ohne Spieler', onClick: () => { picker.hidden = true; } }, '✕'));
+    picker.hidden = false;
+    pickTimer = setTimeout(() => { picker.hidden = true; }, 6000);
   }
 
   const group = (side) => h('div', { class: `lv-group ${side}` },
@@ -76,6 +101,7 @@ export async function renderLive(root, id, mode = 'kamera') {
   const homeGroup = group('home'), awayGroup = group('away');
   const gearBtn = h('button', { class: 'lv-btn solo', 'aria-label': 'Einstellungen', html: ico.gear, onClick: () => openSettings() });
   const moreBtn = h('button', { class: 'lv-btn solo', 'aria-label': 'Weitere Steuerung', html: ico.more, onClick: () => toggleMore() });
+  const statsBtn = h('button', { class: 'lv-btn solo', 'aria-label': 'Statistik je Spieler', html: ico.stats, onClick: () => openStats() });
   const clockBtn = h('button', { class: 'lv-btn clock', 'aria-label': 'Spieluhr starten/anhalten', html: ico.play, onClick: () => toggleClock() });
   const recBtn = h('button', { class: 'rec-btn', 'aria-label': 'Aufnahme starten/stoppen', onClick: () => (rec ? stopRec() : startRec()) }, h('span'));
 
@@ -122,22 +148,22 @@ export async function renderLive(root, id, mode = 'kamera') {
     const s = lg.state;
     const mm = h('input', { type: 'number', inputmode: 'numeric', min: 0, max: 99, value: String(Math.floor(Math.ceil(s.clock) / 60)).padStart(2, '0'), disabled: s.running, 'aria-label': 'Minuten' });
     const ss = h('input', { type: 'number', inputmode: 'numeric', min: 0, max: 59, value: String(Math.ceil(s.clock) % 60).padStart(2, '0'), disabled: s.running, 'aria-label': 'Sekunden' });
-    const setClock = () => { lg.setClock((Number(mm.value) || 0) * 60 + Math.min(59, Number(ss.value) || 0)); paint(); save(); };
+    const setClock = () => { lg.setClock((Number(mm.value) || 0) * 60 + Math.min(59, Number(ss.value) || 0)); paint(); save(); sendState(); };
     mm.addEventListener('change', setClock); ss.addEventListener('change', setClock);
     const foulCtl = (side, label) => h('div', { class: 'foul-ctl' },
       h('div', { class: 'small dim' }, label),
       h('div', { class: 'row', style: { gap: '14px', justifyContent: 'center' } },
-        h('button', { class: 'link-btn big', 'aria-label': `${label} Foul weg`, onClick: () => { lg.foul(side, -1, now()); paint(); save(); renderMore(); } }, '−'),
+        h('button', { class: 'link-btn big', 'aria-label': `${label} Foul weg`, onClick: () => { lg.foul(side, -1, now()); changed(); } }, '−'),
         h('span', { class: 'num big' }, side === 'home' ? s.foulsHome : s.foulsAway),
-        h('button', { class: 'link-btn big', 'aria-label': `${label} Foul dazu`, onClick: () => { lg.foul(side, +1, now()); vibrate(); paint(); save(); renderMore(); } }, '+')));
+        h('button', { class: 'link-btn big', 'aria-label': `${label} Foul dazu`, onClick: () => { lg.foul(side, +1, now()); vibrate(); changed(); } }, '+')));
     more.append(
       h('div', { class: 'row', style: { justifyContent: 'space-between' } }, h('b', {}, 'Weitere Steuerung'),
         h('button', { class: 'lv-btn tiny', 'aria-label': 'Schließen', html: ico.close, onClick: () => toggleMore(false) })),
       h('div', { class: 'small dim' }, 'Periode'),
       h('div', { class: 'row', style: { gap: '18px' } },
-        h('button', { class: 'chip-btn', onClick: () => { lg.setPeriod(s.period - 1, now()); paint(); save(); renderMore(); } }, 'Zurück'),
+        h('button', { class: 'chip-btn', onClick: () => { lg.setPeriod(s.period - 1, now()); changed(); } }, 'Zurück'),
         h('b', { class: 'num' }, periodLabel(s.period, lg.settings)),
-        h('button', { class: 'chip-btn', onClick: () => { lg.setPeriod(s.period + 1, now()); paint(); save(); renderMore(); } }, 'Weiter')),
+        h('button', { class: 'chip-btn', onClick: () => { lg.setPeriod(s.period + 1, now()); changed(); } }, 'Weiter')),
       h('div', { class: 'small dim' }, s.running ? 'Uhr (zum Stellen anhalten)' : 'Uhr'),
       h('div', { class: 'row clock-set' }, mm, h('b', {}, ':'), ss),
       h('div', { class: 'small dim' }, 'Teamfouls'),
@@ -157,8 +183,7 @@ export async function renderLive(root, id, mode = 'kamera') {
       lg.start(now());
       if (isVideo && video.paused && video.src) video.play();
     }
-    vibrate(); paint(); save();
-    if (!more.hidden) renderMore();
+    vibrate(); changed();
   }
 
   // ---------- Kamera ----------
@@ -251,11 +276,167 @@ export async function renderLive(root, id, mode = 'kamera') {
   const sheet = h('div', { class: 'lv-sheet' });
   sheetWrap.append(sheet);
   function openSheet(content) { clear(sheet).append(content); sheetWrap.hidden = false; }
-  function closeSheet() { sheetWrap.hidden = true; clear(sheet); paint(); }
+  function closeSheet() { sheetWrap.hidden = true; statsOpen = false; clear(sheet); paint(); }
+
+  // ---------- Statistik je Spieler (erweiterte Statistik) ----------
+  let statsOpen = false, statSide = 'home', statNr = null, subMode = false;
+  function openStats() { statsOpen = true; renderStats(); sheetWrap.hidden = false; }
+  function renderStats() {
+    if (!statsOpen) return;
+    const side = statSide, roster = sortedRoster(side), on = lg.state.onCourt[side] || [];
+    const nm = (sd) => (sd === 'home' ? lg.settings.homeName : lg.settings.awayName) || (sd === 'home' ? 'Heim' : 'Gast');
+    const act = (label, fn, cls = '') => h('button', { class: `st-act ${cls}`, onClick: () => { fn(); vibrate(); changed(); } }, label);
+    const T = () => now();
+    const chips = h('div', { class: 'st-chips' },
+      h('button', { class: `pick${statNr === null && !subMode ? ' sel' : ''}`, onClick: () => { statNr = null; renderStats(); } }, 'Team'),
+      ...roster.map((p) => h('button', {
+        class: `pick${on.includes(p.nr) ? ' on' : ''}${statNr === p.nr && !subMode ? ' sel' : ''}`, title: p.name,
+        onClick: () => {
+          if (subMode) { if (!on.includes(p.nr) && on.length >= 5) return toast('Schon 5 auf dem Feld – erst jemanden runternehmen.', 'info'); lg.sub(side, p.nr, !on.includes(p.nr), T()); changed(); return; }
+          statNr = p.nr; renderStats();
+        },
+      }, String(p.nr))));
+    const box = boxScore(lg.toActions(), lg.timing())[side === 'home' ? 'A' : 'B'];
+    const sel = statNr !== null ? `#${statNr} ${lg.playerName(side, statNr)}` : nm(side);
+    const recent = lg.log.filter((e) => e.type !== 'clock').slice(-8).reverse();
+    const label = (e) => {
+      const who = e.side ? `${nm(e.side)}${e.nr !== null && e.nr !== undefined ? ` #${e.nr}` : ''}` : '';
+      const what = { pts: `+${e.value}`, miss: `${e.value === 1 ? 'FW' : `${e.value}er`} daneben`, stat: STAT_KINDS[e.value], foul: e.value > 0 ? 'Foul' : 'Foul weg', sub: e.value === 'in' ? 'aufs Feld' : 'runter', period: `→ ${periodLabel(e.value, lg.settings)}` }[e.type] || e.type;
+      return `${periodLabel(e.period, lg.settings)} ${clockText(e.clock)} · ${who} ${what}`;
+    };
+    const page = h('div', { class: 'settings' },
+      h('div', { class: 'set-head' }, h('b', {}, 'Statistik'), h('button', { class: 'chip-btn', onClick: () => { statsOpen = false; closeSheet(); } }, 'Fertig')),
+      h('div', { class: 'seg st-seg' }, ...['home', 'away'].map((sd) => h('button', { 'aria-pressed': String(side === sd), onClick: () => { statSide = sd; statNr = null; renderStats(); } }, nm(sd)))),
+      roster.length ? null : h('p', { class: 'set-note' }, 'Noch kein Kader für dieses Team. Unter ⚙ → „Kader“ Spieler anlegen oder aus einer Mannschaft laden. Ohne Kader zählt alles fürs Team.'),
+      h('div', { class: 'row', style: { justifyContent: 'space-between' } },
+        h('span', { class: 'small dim' }, subMode ? 'Wechsel: Spieler antippen = aufs Feld / runter (grün = auf dem Feld)' : `Ausgewählt: ${sel}`),
+        roster.length ? h('button', { class: `chip-btn${subMode ? ' on' : ''}`, onClick: () => { subMode = !subMode; renderStats(); } }, subMode ? 'Wechsel fertig' : 'Wechsel') : null),
+      chips,
+      subMode ? null : h('div', { class: 'st-grid' },
+        act('2 ✓', () => lg.score(side, 2, T(), statNr), 'ok'), act('2 ✗', () => lg.miss(side, 2, statNr, T())),
+        act('3 ✓', () => lg.score(side, 3, T(), statNr), 'ok'), act('3 ✗', () => lg.miss(side, 3, statNr, T())),
+        act('FW ✓', () => lg.score(side, 1, T(), statNr), 'ok'), act('FW ✗', () => lg.miss(side, 1, statNr, T())),
+        act('Reb O', () => lg.stat(side, 'oreb', statNr, T())), act('Reb D', () => lg.stat(side, 'dreb', statNr, T())),
+        act('Assist', () => lg.stat(side, 'ast', statNr, T())), act('Steal', () => lg.stat(side, 'stl', statNr, T())),
+        act('Ballverlust', () => lg.stat(side, 'tov', statNr, T())), act('Block', () => lg.stat(side, 'blk', statNr, T())),
+        act('Foul', () => (statNr !== null ? lg.playerFoul(side, statNr, T()) : lg.foul(side, 1, T())), 'warn')),
+      h('div', { class: 'set-title' }, `Boxscore ${nm(side)}`),
+      h('div', { class: 'set-group st-box' }, h('table', {},
+        h('thead', {}, h('tr', {}, ...['#', 'Min', 'Pkt', '2er', '3er', 'FW', 'Reb', 'Ast', 'Stl', 'TO', 'Blk', 'F', '+/-'].map((x) => h('th', {}, x)))),
+        h('tbody', {}, ...box.players.map((p) => h('tr', { class: on.includes(p.nr) ? 'on' : '' },
+          h('td', {}, p.nr), h('td', {}, box.hasSubs ? fmtMin(p.sec) : '–'), h('td', {}, h('b', {}, p.pts)),
+          h('td', {}, `${p.p2m}/${p.p2a}`), h('td', {}, `${p.p3m}/${p.p3a}`), h('td', {}, `${p.ftm}/${p.fta}`),
+          h('td', {}, p.oreb + p.dreb), h('td', {}, p.ast), h('td', {}, p.stl), h('td', {}, p.tov), h('td', {}, p.blk), h('td', {}, p.pf),
+          h('td', {}, box.hasSubs ? (p.pm > 0 ? `+${p.pm}` : p.pm) : '–'))),
+        h('tr', { class: 'total' }, h('td', {}, 'Σ'), h('td', {}, ''), h('td', {}, h('b', {}, box.total.pts)), h('td', {}, `${box.total.p2m}/${box.total.p2a}`), h('td', {}, `${box.total.p3m}/${box.total.p3a}`), h('td', {}, `${box.total.ftm}/${box.total.fta}`),
+          h('td', {}, box.total.oreb + box.total.dreb), h('td', {}, box.total.ast), h('td', {}, box.total.stl), h('td', {}, box.total.tov), h('td', {}, box.total.blk), h('td', {}, box.total.pf), h('td', {}, ''))))),
+      h('div', { class: 'set-title' }, 'Letzte Aktionen'),
+      h('div', { class: 'set-group' }, ...(recent.length ? recent.map((e) => h('div', { class: 'set-row' }, h('span', { class: 'small' }, label(e)), h('span', { class: 'spacer' }),
+        h('button', { class: 'link-btn', 'aria-label': 'Aktion löschen', onClick: () => { lg.remove(e.id); changed(); } }, '✕'))) : [h('div', { class: 'set-row dim' }, 'Noch nichts.')])),
+      h('p', { class: 'set-note' }, 'Treffer zählen auch für den Spielstand. Spieler-Fouls zählen als Teamfoul. Minuten und +/- gibt es, sobald du über „Wechsel“ einträgst, wer auf dem Feld steht (vor dem Spiel die Startfünf).'));
+    clear(sheet).append(page);
+  }
+
+  // ---------- Fernbedienung (zweites Handy, Supabase Realtime) ----------
+  let rc = null, rcPeers = 0;
+  const rcBadge = h('div', { class: 'rc-badge', hidden: true }, '📱 Fernbedienung verbunden');
+  function stateMsg() {
+    const S = lg.settings;
+    return { state: { ...lg.state }, names: [S.homeName, S.awayName], colors: [S.homeColor, S.awayColor], periods: S.periods,
+      rosters: lg.rosters, label: periodLabel(lg.state.period, S), clock: clockText(lg.state.clock), askPlayer: S.askPlayer, last: lg.log.at(-1)?.id || null };
+  }
+  let lastSent = 0, sendTimer = null;
+  function sendState() {
+    if (!rc) return;
+    const go = () => { lastSent = performance.now(); rc.send('state', stateMsg()); };
+    clearTimeout(sendTimer);
+    if (performance.now() - lastSent > 250) go(); else sendTimer = setTimeout(go, 250);
+  }
+  async function startRemote() {
+    if (!store.remote) { toast('Fernbedienung braucht die Cloud (Supabase).', 'err'); return null; }
+    if (!lg.settings.remoteKey) { lg.settings.remoteKey = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join(''); save(); }
+    if (rc) return rc;
+    rc = await store.remoteChannel(game.id, lg.settings.remoteKey, ({ event, payload }) => {
+      if (event === 'hello') { rcPeers++; rcBadge.hidden = false; sendState(); toast('Fernbedienung verbunden.', 'ok'); return; }
+      if (event !== 'cmd' || !payload) return;
+      const c = payload, side = c.side === 'away' ? 'away' : 'home', T = now();
+      if (c.a === 'pts') addPts(side, Math.max(1, Math.min(3, c.v | 0)), c.nr ?? null, false);
+      else if (c.a === 'assign') { lg.assign(c.id, c.nr); changed(); }
+      else if (c.a === 'undo') undo(side);
+      else if (c.a === 'foul') { if (c.nr !== undefined && c.nr !== null && c.d > 0) lg.playerFoul(side, c.nr, T); else lg.foul(side, c.d > 0 ? 1 : -1, T); changed(); }
+      else if (c.a === 'clock') toggleClock();
+      else if (c.a === 'period') { lg.setPeriod(lg.state.period + (c.d > 0 ? 1 : -1), T); changed(); }
+      else if (c.a === 'miss') { lg.miss(side, c.v, c.nr ?? null, T); changed(); }
+      else if (c.a === 'stat') { lg.stat(side, c.kind, c.nr ?? null, T); changed(); }
+      else if (c.a === 'sync') sendState();
+    });
+    if (rc) sendState();
+    return rc;
+  }
+  async function openRemote() {
+    const ok = await startRemote();
+    if (!ok) return;
+    const link = `${location.origin}${location.pathname}#/fern/${game.id}/${lg.settings.remoteKey}`;
+    const qrBox = h('div', { class: 'qr' }, 'QR-Code lädt …');
+    openSheet(h('div', { class: 'stack' },
+      h('div', { class: 'set-head' }, h('b', {}, 'Fernbedienung'), h('button', { class: 'chip-btn', onClick: closeSheet }, 'Fertig')),
+      h('p', { class: 'set-note', style: { padding: 0 } }, 'Mit dem zweiten Handy diesen Code scannen. Dann steuert es den Spielstand (Punkte, Fouls, Uhr, Viertel) – dieses Handy filmt. Kein Login nötig, der Code ist der Schlüssel.'),
+      qrBox,
+      h('div', { class: 'row' }, h('input', { type: 'text', value: link, readonly: true, style: { flex: 1, minWidth: 0 }, onFocus: (e) => e.target.select() }),
+        h('button', { class: 'chip-btn', onClick: async () => { try { await navigator.clipboard.writeText(link); toast('Link kopiert.', 'ok'); } catch { /* egal */ } } }, 'Kopieren'),
+        navigator.share ? h('button', { class: 'chip-btn', onClick: () => navigator.share({ url: link, title: 'ProStats Fernbedienung' }).catch(() => {}) }, 'Teilen') : null),
+      h('p', { class: 'small dim' }, rcPeers ? `Verbunden (${rcPeers}×).` : 'Noch keine Fernbedienung verbunden.'),
+      h('button', { class: 'btn ghost', onClick: () => { lg.settings.remoteKey = null; rc?.close(); rc = null; rcPeers = 0; rcBadge.hidden = true; save(); closeSheet(); toast('Fernbedienung getrennt, neuer Code beim nächsten Mal.', 'info'); } }, 'Trennen & neuen Code')));
+    try {
+      if (!window.qrcode) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js'; sc.onload = res; sc.onerror = rej; document.head.append(sc); });
+      const qr = window.qrcode(0, 'M'); qr.addData(link); qr.make();
+      qrBox.innerHTML = qr.createSvgTag({ cellSize: 5, margin: 3, scalable: true });
+    } catch { qrBox.textContent = 'QR-Code nicht ladbar – Link kopieren und aufs zweite Handy schicken.'; }
+  }
+
+  // ---------- Kader (für dieses Spiel) ----------
+  async function rosterSection() {
+    const wrap = h('div', { class: 'set-group' });
+    let teamsList = [];
+    try { teamsList = await store.teams.list(); } catch { /* ohne */ }
+    const block = (side) => {
+      const nm = side === 'home' ? lg.settings.homeName : lg.settings.awayName;
+      const list = h('div', { class: 'roster-chips' }, ...(lg.rosters[side] || []).slice().sort((a, b) => a.nr - b.nr).map((p) =>
+        h('span', { class: 'rchip' }, `#${p.nr} ${p.name || ''}`, h('button', { class: 'link-btn', 'aria-label': `#${p.nr} entfernen`, onClick: () => { lg.rosters[side] = lg.rosters[side].filter((x) => x.nr !== p.nr); lg.state.onCourt[side] = lg.state.onCourt[side].filter((x) => x !== p.nr); save(); sendState(); refresh(); } }, '✕'))));
+      const nr = h('input', { type: 'number', inputmode: 'numeric', placeholder: 'Nr', min: 0, max: 99, class: 'nr' });
+      const name = h('input', { type: 'text', placeholder: 'Name (optional)' });
+      const add = () => {
+        if (nr.value === '') return;
+        const n = Number(nr.value);
+        lg.rosters[side] = [...(lg.rosters[side] || []).filter((x) => x.nr !== n), { nr: n, name: name.value.trim() }];
+        save(); sendState(); refresh();
+      };
+      nr.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+      name.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+      const load = h('select', { onChange: () => {
+        const t = teamsList.find((x) => x.id === load.value);
+        if (!t) return;
+        lg.rosters[side] = t.players.map((p) => ({ nr: p.nr, name: p.name }));
+        if (side === 'home') { lg.settings.homeName = t.name; lg.settings.homeColor = t.color; } else { lg.settings.awayName = t.name; lg.settings.awayColor = t.color; }
+        save(); paint(); sendState(); refresh();
+      } }, h('option', { value: '' }, teamsList.length ? 'Aus Mannschaft laden …' : 'Keine Mannschaften angelegt'), ...teamsList.map((t) => h('option', { value: t.id }, `${t.name} (${t.players.length})`)));
+      return [h('div', { class: 'set-row col' },
+        h('div', { class: 'row', style: { justifyContent: 'space-between' } }, h('b', {}, nm), load),
+        list,
+        h('div', { class: 'row roster-add' }, nr, name, h('button', { class: 'chip-btn', onClick: add }, '+')))];
+    };
+    function refresh() { clear(wrap).append(...block('home'), ...block('away'), h('a', { class: 'set-row', href: '#/teams' }, 'Mannschaften verwalten', h('span', { class: 'spacer' }), '›')); }
+    refresh();
+    return wrap;
+  }
 
   // ---------- Einstellungen ----------
   function openSettings() {
+    statsOpen = false;
     const S = lg.settings;
+    const html = (svg) => h('span', { class: 'ico', html: svg });
+    const rosterHost = h('div', {}, h('div', { class: 'set-group' }, h('div', { class: 'set-row dim' }, 'Kader lädt …')));
+    rosterSection().then((el) => clear(rosterHost).append(el));
     const set = (k, v) => { S[k] = v; save(); paint(); };
     const stepper = (k, label, min, max) => {
       const val = h('span', { class: 'num dim' }, S[k]);
@@ -309,6 +490,11 @@ export async function renderLive(root, id, mode = 'kamera') {
       h('div', { class: 'set-group' },
         text('homeName', 'Team 1 (Heim)', 'Heim'), color('homeColor', 'Farbe Heim'),
         text('awayName', 'Team 2 (Gast)', 'Gast'), color('awayColor', 'Farbe Gast')),
+      h('div', { class: 'set-title' }, 'Kader (für dieses Spiel)'),
+      rosterHost,
+      h('div', { class: 'set-group' }, ...toggle('askPlayer', 'Nach Punkten Spieler fragen', 'Nach +1/+2/+3 erscheinen kurz die Nummern – antippen oder ignorieren.')),
+      h('div', { class: 'set-title' }, 'Fernbedienung'),
+      h('div', { class: 'set-group' }, h('button', { class: 'set-row', onClick: () => openRemote() }, html(ico.remote), 'Zweites Handy als Fernbedienung', h('span', { class: 'spacer' }), rc ? h('span', { class: 'dim small' }, 'aktiv') : '›')),
       h('div', { class: 'set-title' }, 'Spielname'),
       h('div', { class: 'set-group' }, text('title', 'Name', `${S.homeName || 'Heim'} – ${S.awayName || 'Gast'}`)),
       h('div', { class: 'set-title' }, 'Einblendungen'),
@@ -380,9 +566,9 @@ export async function renderLive(root, id, mode = 'kamera') {
   }
 
   // ---------- Aufbau ----------
-  const rail = h('div', { class: 'lv-rail' }, homeGroup, h('div', { class: 'lv-mid' }, gearBtn, moreBtn), awayGroup);
+  const rail = h('div', { class: 'lv-rail' }, homeGroup, h('div', { class: 'lv-mid' }, gearBtn, statsBtn, moreBtn), awayGroup);
   const el = h('div', { class: `live${isVideo ? ' video-mode' : ''}` },
-    video, board, recPill, exitBtn, hint, rail, clockBtn, more,
+    video, board, recPill, rcBadge, exitBtn, hint, rail, clockBtn, more, picker,
     isVideo ? h('div', { class: 'lv-bottom' }, vBar) : h('div', { class: 'lv-bottom' }, recBtn),
     isVideo ? pickBox : null, fileInput, sheetWrap);
   root.append(el);
@@ -406,6 +592,7 @@ export async function renderLive(root, id, mode = 'kamera') {
     startCamera();
     try { wake = await navigator.wakeLock?.request('screen'); } catch { /* egal */ }
   }
+  if (lg.settings.remoteKey) startRemote().catch(() => {});      // Fernbedienung war schon gekoppelt
   paint();
   raf = requestAnimationFrame(loop);
   if (!lg.log.length && !stored.settings) setTimeout(() => toast(isVideo ? 'Video abspielen und Punkte rechts antippen (oben Heim, unten Gast).' : 'Oben rechts Heim, unten rechts Gast. Links die Spieluhr, unten Aufnahme.', 'info'), 400);
@@ -418,6 +605,7 @@ export async function renderLive(root, id, mode = 'kamera') {
   return {
     destroy() {
       cancelAnimationFrame(raf);
+      try { rc?.close(); } catch { /* egal */ }
       if (rec) { try { rec.recorder.stop(); } catch { /* egal */ } }
       flush();
       stopCamera();

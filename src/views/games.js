@@ -32,10 +32,11 @@ export async function renderGames(root, session) {
       'Lokaler Modus: Supabase ist noch nicht verbunden. Alles wird nur in diesem Browser gespeichert.'));
   }
 
-  let games = [];
-  try { games = await store.db.list(); } catch (err) { toast(err.message, 'err'); }
+  let games = [], teamsList = [];
+  try { [games, teamsList] = await Promise.all([store.db.list(), store.teams.list().catch(() => [])]); } catch (err) { toast(err.message, 'err'); }
   // Vorschläge für Mannschaftsnamen aus früheren Spielen
-  const teamNames = [...new Set(games.flatMap((g) => [g.heim, g.gast]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
+  const teamNames = [...new Set([...teamsList.map((t) => t.name), ...games.flatMap((g) => [g.heim, g.gast])].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
+  const teamByName = (n) => teamsList.find((t) => t.name.toLowerCase() === n.toLowerCase());
   const datalist = h('datalist', { id: 'team-names' }, ...teamNames.map((n) => h('option', { value: n })));
 
   // ---------- Was willst du machen? ----------
@@ -65,7 +66,13 @@ export async function renderGames(root, session) {
       try { localStorage.setItem('ps2:lastHome', H); } catch { /* egal */ }
       try {
         const data = { heim: H, gast: G, datum: datum.value || null, halle: halle.value.trim() || null, progress: { mode: picked } };
-        if (picked !== 'auto') data.calibration = { live: { source: picked, settings: { homeName: H, awayName: G } } };
+        if (picked !== 'auto') {
+          // Kader und Farben aus "Mannschaften" übernehmen (falls angelegt)
+          const th = teamByName(H), tg = teamByName(G);
+          const settings = { homeName: H, awayName: G, ...(th ? { homeColor: th.color } : {}), ...(tg ? { awayColor: tg.color } : {}) };
+          const rosters = { home: th ? th.players.map((p) => ({ ...p })) : [], away: tg ? tg.players.map((p) => ({ ...p })) : [] };
+          data.calibration = { live: { source: picked, settings, rosters } };
+        }
         const g = await store.db.create(data);
         location.hash = m.route(g.id);
       } catch (err) { toast(err.message, 'err'); }
@@ -79,6 +86,7 @@ export async function renderGames(root, session) {
     h('div', { class: 'row' },
       h('button', { class: 'btn primary', type: 'submit' }, picked === 'kamera' ? 'Kamera starten' : picked === 'video' ? 'Video wählen & los' : 'Spiel anlegen'),
       h('button', { class: 'btn ghost', type: 'button', onClick: () => { picked = null; [...tiles.children].forEach((b) => b.setAttribute('aria-pressed', 'false')); clear(formHost); } }, 'Abbrechen')),
+    teamsList.length ? null : h('p', { class: 'hint small' }, 'Tipp: Unter „Mannschaften“ Kader anlegen – dann kannst du beim Zählen den Spieler antippen.'),
     picked === 'kamera' ? h('p', { class: 'hint small' }, 'Tipp: Handy quer aufs Stativ, Bildschirm bleibt an. Die Aufnahme bleibt auf dem Handy – am Ende in Fotos sichern.') : null);
     formHost.append(form);
     heim.focus();

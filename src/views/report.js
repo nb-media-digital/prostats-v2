@@ -6,6 +6,7 @@ import { smoothSamples } from '../core/timeline.js';
 import { scoreOpts } from '../core/gameopts.js';
 import { boxScore, fmtMin, pct, highlightActions } from '../core/boxscore.js';
 import { sceneTime, clipOf } from '../core/scenes.js';
+import { LiveGame } from '../core/livestate.js';
 import { pdfWords } from '../core/pdf-words.js';
 import { parseReport } from '../core/report-parse.js';
 
@@ -94,10 +95,32 @@ export function reportPanel(ctx) {
           h('td', { class: 'num' }, s.zweier), h('td', { class: 'num' }, s.dreier), h('td', { class: 'num' }, `${s.fw_t}/${s.fw_v}`), h('td', { class: 'num' }, s.fouls)))))));
   }
 
+  /** Selbst gezählt (Live/Video): Protokoll als Bericht – Boxscore, Highlights, alle Aktionen. */
+  function liveReport() {
+    const live = game.calibration?.live;
+    if (!live?.log?.length) return null;
+    const lg = new LiveGame(live);
+    const actions = lg.toActions();
+    const q = (side) => {
+      const out = {};
+      for (const e of lg.log) if (e.type === 'pts' && e.side === side) out[`Q${e.period}`] = (out[`Q${e.period}`] || 0) + e.value;
+      return out;
+    };
+    return { quelle: 'selbst', probleme: [], actions, timing: lg.timing(), kopf: { team_a: lg.settings.homeName, team_b: lg.settings.awayName },
+      teams: { A: { viertel: q('home'), events: [] }, B: { viertel: q('away'), events: [] } } };
+  }
+
   function render() {
     clear(body);
-    const r = game.report;
+    const own = !game.report ? liveReport() : null;
+    const r = game.report || own;
     if (!r) { body.append(h('p', { class: 'muted' }, 'Noch kein Bericht geladen.')); return; }
+    if (own) {
+      body.append(...[
+        h('div', { class: 'row' }, h('span', { class: 'badge ok' }, 'Selbst gezählt'), h('span', { class: 'muted small' }, `${own.actions.length} Aktionen · Boxscore und Highlights aus deinem Protokoll`)),
+        ...boxTables(own, false), highlightsCard(own, false), actionsTable(own, own.kopf.team_a, own.kopf.team_b, false)].filter(Boolean));
+      return;
+    }
     const swap = !!game.report_swap;
     const nameA = r.kopf?.team_a || 'Team A', nameB = r.kopf?.team_b || 'Team B';
     body.append(...[
@@ -120,12 +143,12 @@ export function reportPanel(ctx) {
   let hlRender = null;
 
   function boxTables(r, swap) {
-    const box = boxScore(r.actions);
+    const box = boxScore(r.actions, r.timing);
     const misses = r.actions.some((a) => /Pkt verfehlt/.test(a.action));   // App fuehrt danebengegangene Wuerfe nicht immer
     const shot = (m, a) => (misses ? `${m}/${a}` : `${m}`);
     return ['A', 'B'].map((side) => {
-      const t = box[side], subs = t.hasSubs;
-      const head = ['Nr', 'Name', ...(subs ? ['Min'] : []), 'Pkt', misses ? '2er' : '2er ✓', misses ? '3er' : '3er ✓', 'FW', 'FW %', 'Fouls', ...(subs ? ['+/-'] : []), ''];
+      const t = box[side], subs = t.hasSubs, ext = box.A.extended || box.B.extended;
+      const head = ['Nr', 'Name', ...(subs ? ['Min'] : []), 'Pkt', misses ? '2er' : '2er ✓', misses ? '3er' : '3er ✓', 'FW', 'FW %', ...(ext ? ['Reb', 'OR', 'Ast', 'Stl', 'TO', 'Blk'] : []), 'Fouls', ...(subs ? ['+/-'] : []), ''];
       const row = (p, isTotal = false) => h('tr', {
         class: isTotal ? 'total' : p.start ? 'starter' : '',
         style: { cursor: isTotal ? 'default' : 'pointer' },
@@ -140,6 +163,7 @@ export function reportPanel(ctx) {
       h('td', { class: 'num' }, shot(p.p3m, p.p3a)),
       h('td', { class: 'num' }, `${p.ftm}/${p.fta}`),
       h('td', { class: 'num dim' }, pct(p.ftm, p.fta)),
+      ...(ext ? [p.oreb + p.dreb, p.oreb, p.ast, p.stl, p.tov, p.blk].map((v, i) => h('td', { class: `num${i === 1 ? ' dim' : ''}` }, v)) : []),
       h('td', { class: `num${p.pf >= 5 && !isTotal ? ' warn-text' : ''}` }, p.pf),
       ...(subs ? [h('td', { class: `num ${p.pm > 0 ? 'pos' : p.pm < 0 ? 'neg' : ''}` }, isTotal ? '' : (p.pm > 0 ? `+${p.pm}` : String(p.pm)))] : []),
       h('td', {}, isTotal ? '' : h('span', { class: 'dim small' }, '▶')));
@@ -149,14 +173,14 @@ export function reportPanel(ctx) {
         h('div', { class: 'table-wrap box', style: { maxHeight: 'none' } }, h('table', {},
           h('thead', {}, h('tr', {}, ...head.map((x) => h('th', {}, x)))),
           h('tbody', {}, ...t.players.map((p) => row(p)), row({ ...t.total, nr: '', name: 'Team', start: false }, true)))),
-        subs ? null : h('p', { class: 'hint small' }, 'Minuten und +/- gibt es, sobald die Wechsel im Play-by-Play stehen.'));
+        subs ? null : h('p', { class: 'hint small' }, r.quelle === 'selbst' ? 'Minuten und +/- gibt es, wenn du beim Mitzählen unter „Statistik → Wechsel“ einträgst, wer auf dem Feld steht.' : 'Minuten und +/- gibt es, sobald die Wechsel im Play-by-Play stehen.'));
     });
   }
 
   // ---------- Highlights: Szenen aus Play-by-Play + Tafel + Video ----------
   function highlightsCard(r, swap) {
     const sm = game.scan?.samples?.length ? smoothSamples(game.scan.samples, scoreOpts(game)) : null;
-    const box = boxScore(r.actions);
+    const box = boxScore(r.actions, r.timing);
     const teamSel = h('select', { 'aria-label': 'Team' }, h('option', { value: '' }, 'Beide Teams'),
       h('option', { value: 'A' }, teamName('A', swap)), h('option', { value: 'B' }, teamName('B', swap)));
     const playerSel = h('select', { 'aria-label': 'Spieler' });
@@ -186,11 +210,11 @@ export function reportPanel(ctx) {
       }
       const ok = scenes.filter((x) => x.clip);
       const dur = ok.reduce((s, x) => s + (x.clip.to - x.clip.from), 0);
-      info.textContent = `${scenes.length} Szenen${sm ? ` · ${ok.length} im Video gefunden · ${fmtTime(dur)} Highlights` : ' · erst das Video scannen, dann sind die Szenen im Video verknüpft'}`;
+      info.textContent = `${scenes.length} Szenen${sm || ok.length ? ` · ${ok.length} im Video gefunden · ${fmtTime(dur)} Highlights` : ' · erst das Video scannen, dann sind die Szenen im Video verknüpft'}`;
     }
     function playAll() {
       const ok = scenes.filter((x) => x.clip);
-      if (!ok.length) return toast(sm ? 'Keine Szene im Video gefunden.' : 'Bitte zuerst das Video scannen.', 'err');
+      if (!ok.length) return toast(sm || r.quelle === 'selbst' ? 'Keine Szene mit Videozeit gefunden.' : 'Bitte zuerst das Video scannen.', 'err');
       const items = [...list.children];
       ctx.playList(ok.map((x) => x.clip), (i) => {
         items.forEach((el) => el.classList.remove('on'));
@@ -240,7 +264,7 @@ export function reportPanel(ctx) {
       clear(tbody);
       for (const a of r.actions) {
         if (!match(a, filter.value)) continue;
-        const t = sm && a.sec !== null ? sceneTime(a, sm, swap) : null;
+        const t = Number.isFinite(a.t) ? a.t : sm && a.sec !== null ? sceneTime(a, sm, swap) : null;
         const team = a.side === 'A' ? nameA : a.side === 'B' ? nameB : '?';
         tbody.append(h('tr', { style: { cursor: 'default' } },
           h('td', {}, h('button', { class: 'play', disabled: t === null, title: t === null ? 'Erst das Video scannen' : `Videozeit ${fmtTime(t)}`, onClick: () => ctx.playScene(t) }, '▶')),

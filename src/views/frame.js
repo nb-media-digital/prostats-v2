@@ -22,6 +22,8 @@ export function contentRect(video) {
   return { x: (ew - w) / 2, y: (eh - hh) / 2, w, h: hh };
 }
 
+import { edgeMap, matchOffset, boardBox } from '../core/stabilize.js';
+
 const work = document.createElement('canvas');
 const wctx = work.getContext('2d', { willReadFrequently: true });
 
@@ -35,6 +37,53 @@ export function grab(video, f, height = 64) {
   wctx.imageSmoothingQuality = 'high';
   wctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, height);
   return wctx.getImageData(0, 0, w, height);
+}
+
+/** Bereich (normiert) in fester Pixelgroesse w×h ausschneiden – auch teils ausserhalb des Bilds (dort schwarz). */
+function grabRect(video, r, w, h) {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  work.width = w; work.height = h;
+  wctx.fillStyle = '#000'; wctx.fillRect(0, 0, w, h);
+  const sx = r.x * vw, sy = r.y * vh, sw = r.w * vw, sh = r.h * vh;
+  const cx0 = Math.max(0, sx), cy0 = Math.max(0, sy), cx1 = Math.min(vw, sx + sw), cy1 = Math.min(vh, sy + sh);
+  if (cx1 > cx0 && cy1 > cy0) {
+    wctx.drawImage(video, cx0, cy0, cx1 - cx0, cy1 - cy0, ((cx0 - sx) / sw) * w, ((cy0 - sy) / sh) * h, ((cx1 - cx0) / sw) * w, ((cy1 - cy0) / sh) * h);
+  }
+  return wctx.getImageData(0, 0, w, h);
+}
+
+/**
+ * Kamera-Bewegung ausgleichen. Referenz = Tafel im aktuellen Bild von refVideo (beim Start des Scans,
+ * an der Stelle der Einrichtung). measure(video) liefert die Verschiebung { dx, dy } (normiert) der Tafel.
+ */
+export function createStabilizer(refVideo, fields) {
+  const b = boardBox(fields);
+  if (!b || !refVideo.videoWidth) return null;
+  const vw = refVideo.videoWidth, vh = refVideo.videoHeight;
+  // Tafel mit etwas Rand (Rahmen, Beschriftungen bleiben gleich, Ziffern aendern sich)
+  const box = { x: b.x - b.w * 0.12, y: b.y - b.h * 0.25, w: b.w * 1.24, h: b.h * 1.5 };
+  const RW = 160, RH = Math.max(16, Math.min(160, Math.round((RW * box.h * vh) / (box.w * vw))));
+  const rx = 0.35, ry = 0.6;                                  // Suchbereich: ±35 % Breite, ±60 % Hoehe
+  const srch = { x: box.x - box.w * rx, y: box.y - box.h * ry, w: box.w * (1 + 2 * rx), h: box.h * (1 + 2 * ry) };
+  const SW = Math.round(RW * (1 + 2 * rx)), SH = Math.round(RH * (1 + 2 * ry));
+  const refImg = grabRect(refVideo, box, RW, RH);
+  const ref = edgeMap(refImg.data, RW, RH);
+  if (ref.reduce((a, v) => a + v, 0) / ref.length < 2) return null;   // kein Bild / zu wenig Struktur
+  let last = { dx: 0, dy: 0 }, hist = [];
+  return {
+    box,
+    measure(video) {
+      if (!video.videoWidth) return last;
+      const img = grabRect(video, srch, SW, SH);
+      const m = matchOffset(ref, RW, RH, edgeMap(img.data, SW, SH), SW, SH);
+      if (m.ratio > 0.75) return last;                         // kein eindeutiger Treffer (verdeckt) -> wie zuletzt
+      const d = { dx: (m.dx / RW) * box.w, dy: (m.dy / RH) * box.h };
+      hist.push(d); if (hist.length > 3) hist.shift();
+      const med = (k) => hist.map((x) => x[k]).sort((p, q) => p - q)[hist.length >> 1];
+      last = { dx: med('dx'), dy: med('dy'), ratio: m.ratio };
+      return last;
+    },
+  };
 }
 
 export function optsFor(key, f, extra = {}) {
@@ -86,16 +135,20 @@ export function shownValue(key, res) {
  * Leser fuer den Scan: merkt sich, welche Einstellung je Feld am besten funktioniert,
  * und lernt aus sicheren, stabilen Ablesungen dazu (neue Beispiele fuer jede Ziffer).
  */
-export function createReader(fields, { learn = true } = {}) {
+export function createReader(fields, { learn = true, stab = null } = {}) {
   const state = {};
+  let nRead = 0, shift = { dx: 0, dy: 0 };
   const keys = Object.keys(FIELD_DEFS).filter((k) => fields[k]);
   for (const k of keys) state[k] = { last: null, streak: 0, wins: {}, learned: new Set() };
   let dirty = false;
 
   function read(video) {
     const out = {}, crops = {};
+    // Stativ verrutscht? Alle 4 Bilder die Tafel neu suchen, Felder mitverschieben
+    if (stab && nRead++ % 4 === 0) shift = stab.measure(video);
+    const moved = stab && (Math.abs(shift.dx) > 1e-4 || Math.abs(shift.dy) > 1e-4);
     for (const k of keys) {
-      const f = fields[k];
+      const f = moved ? { ...fields[k], x: fields[k].x + shift.dx, y: fields[k].y + shift.dy } : fields[k];
       const { img, res } = readField(video, k, f, { fast: true });
       crops[k] = img;
       const st = state[k];
@@ -103,7 +156,7 @@ export function createReader(fields, { learn = true } = {}) {
         st.wins[res.variant] = (st.wins[res.variant] || 0) + 1;
         // Wenn eine andere Einstellung immer wieder besser ist: umstellen
         if (res.variant !== f.prefer && st.wins[res.variant] >= 8 && st.wins[res.variant] > 2 * (st.wins[f.prefer] || 0)) {
-          f.prefer = res.variant; st.wins = {}; dirty = true;
+          fields[k].prefer = res.variant; st.wins = {}; dirty = true;
         }
       }
       const val = res?.ok || (FIELD_DEFS[k].clock && res?.text) ? res.text : null;
@@ -112,14 +165,16 @@ export function createReader(fields, { learn = true } = {}) {
       // Dreimal hintereinander sicher derselbe Wert: Ziffern als Beispiel lernen
       // (nur, wenn die Segment-Erkennung das selbst so gelesen hat, damit sich keine Fehler hochschaukeln)
       if (learn && val !== null && st.streak === 3 && res.conf >= 0.75 && !st.learned.has(val) && !FIELD_DEFS[k].clock && !res.net && !res.digits.some((d) => d.learned)) {
-        f.samples = addSamples(f.samples, res.digits, val, 6);
+        fields[k].samples = addSamples(fields[k].samples, res.digits, val, 6);
         st.learned.add(val); dirty = true;
       }
       out[k] = res;
     }
     const P = {};
     for (const [k, short] of [['home', 'h'], ['away', 'a'], ['clock', 'c'], ['period', 'p'], ['foulsHome', 'fh'], ['foulsAway', 'fa'], ['shot', 's']]) if (out[k]?.nll) P[short] = out[k].nll;
+    if (moved && P.h) P.d = `${(shift.dx * 1000).toFixed(1)},${(shift.dy * 1000).toFixed(1)}`;   // Verschiebung in ‰ (Anzeige)
     return {
+      shift,
       row: [
         out.home?.ok ? out.home.value : null,
         out.away?.ok ? out.away.value : null,

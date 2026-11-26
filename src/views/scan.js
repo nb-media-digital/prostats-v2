@@ -1,8 +1,8 @@
 // Schritt 2: Das ganze Video durchgehen und die Anzeigetafel in festen Abstaenden ablesen.
 // Laeuft lokal im Browser: das Video spielt mit bis zu 16-facher Geschwindigkeit, du siehst den Stand live.
 import { h, clear, toast, fmtTime, parseTime } from '../ui/dom.js';
-import { createReader, seekTo } from './frame.js';
-import { scoreChanges, analyse, readValue } from '../core/timeline.js';
+import { createReader, seekTo, createStabilizer } from './frame.js';
+import { scoreChanges, analyse, readValue, accuracy } from '../core/timeline.js';
 import { scoreOpts } from '../core/gameopts.js';
 import { loadPaddle, paddleRead } from '../core/paddle.js';
 import { correctionCard, exportTraining } from './correct.js';
@@ -38,6 +38,10 @@ export function scanPanel(ctx) {
     onChange: () => { try { localStorage.setItem('ps2:paddle', paddleBox.checked ? '1' : '0'); } catch { /* egal */ } } });
   const paddleLabel = h('label', { class: 'row small', style: { gap: '6px' }, title: 'PaddleOCR PP-OCRv5: auf Millionen Textbildern trainiert, läuft im Browser. Einmalig ca. 8 MB Download.' },
     paddleBox, 'Zweitmeinung mit PaddleOCR (fertiges KI-Texterkennungsmodell) für unsichere Ziffern');
+  const stabBox = h('input', { type: 'checkbox', checked: localStorage.getItem('ps2:stab') !== '0',
+    onChange: () => { try { localStorage.setItem('ps2:stab', stabBox.checked ? '1' : '0'); } catch { /* egal */ } } });
+  const stabLabel = h('label', { class: 'row small', style: { gap: '6px' }, title: 'Verrutscht das Stativ, sucht die App die Tafel im Bild und verschiebt die Felder mit.' },
+    stabBox, 'Kamera-Bewegung ausgleichen (Stativ verrutscht)');
   trackSel.addEventListener('change', () => { try { localStorage.setItem('ps2:tracks', trackSel.value); } catch { /* egal */ } });
 
   const bar = h('div');
@@ -58,6 +62,7 @@ export function scanPanel(ctx) {
     h('p', { class: 'hint' }, 'Der Scan liest die Anzeigetafel in festen Abständen ab und merkt sich jede Änderung des Spielstands. Alles läuft auf deinem Rechner, ohne Upload und ohne KI-Kosten. Das Video läuft dabei sichtbar mit 16-facher Geschwindigkeit, mit mehreren Spuren gleichzeitig (32× bis 64×). Bei 2 Stunden Video und 4 Spuren sind das etwa 2–4 Minuten, je nach Rechner. Du kannst pausieren und später fortsetzen.'),
     h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Von'), fromInput, h('span', { class: 'small muted' }, 'bis'), toInput, stepSel, trackSel),
     h('div', { class: 'row' }, paddleLabel),
+    h('div', { class: 'row' }, stabLabel),
     h('div', { class: 'row' }, startBtn, resumeBtn, stopBtn),
     progress, status, live, oldHint, stats,
     h('h3', {}, 'Spielstand-Verlauf'),
@@ -146,6 +151,15 @@ export function scanPanel(ctx) {
         }
       } finally { pumping = false; }
     }
+    // Kamera-Ausgleich: Referenzbild der Tafel an der Stelle, an der sie eingerichtet wurde
+    let stab = null;
+    if (stabBox.checked) {
+      try {
+        const refT = Number.isFinite(calibration.refT) ? calibration.refT : video.currentTime;
+        if (Math.abs(video.currentTime - refT) > 0.3) await seekTo(video, refT);
+        stab = createStabilizer(video, calibration.fields);
+      } catch { stab = null; }
+    }
     const tracks = plan.map((chunks, i) => {
       let v = video;
       if (i > 0) {
@@ -153,11 +167,12 @@ export function scanPanel(ctx) {
         v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = ctx.url;
         strip.append(h('div', { class: 'track' }, v, h('span', { class: 'small' }, `Spur ${i + 1}`)));
       }
-      return { v, chunks, pos: chunks[0][0], reader: createReader(calibration.fields, { learn: false }), last: null, rate: 16 };
+      return { v, chunks, pos: chunks[0][0], reader: createReader(calibration.fields, { learn: false, stab }), last: null, rate: 16 };
     });
 
     const onSample = (tr, t) => {
-      const { row: r, res: rr, crops } = tr.reader.read(tr.v);
+      const { row: r, res: rr, crops, shift } = tr.reader.read(tr.v);
+      if (shift && (Math.abs(shift.dx) > 0.002 || Math.abs(shift.dy) > 0.002)) tr.shift = shift; else tr.shift = null;
       const smp = [Math.round(t * 100) / 100, ...r];
       samples.push(smp);
       if (paddle && smp[5] && pq.length < 6000) {
@@ -177,7 +192,8 @@ export function scanPanel(ctx) {
       const clock = rawClock(r[2]);
       const fh = readValue(smp, 'foulsHome'), fa = readValue(smp, 'foulsAway');
       const fouls = fh !== null || fa !== null ? `  ·  Fouls ${fh ?? '?'}:${fa ?? '?'}` : '';
-      live.textContent = `Spur 1 bei ${fmtTime(t)} · gelesen: Heim ${r[0] ?? '?'} · Gast ${r[1] ?? '?'}${clock ? ` · Uhr ${clock}` : ''}${fouls}`;
+      const mv = tr.shift ? `  ·  Kamera verrutscht ${(tr.shift.dx * 100).toFixed(1)} % / ${(tr.shift.dy * 100).toFixed(1)} % – ausgeglichen` : '';
+      live.textContent = `Spur 1 bei ${fmtTime(t)} · gelesen: Heim ${r[0] ?? '?'} · Gast ${r[1] ?? '?'}${clock ? ` · Uhr ${clock}` : ''}${fouls}${mv}`;
       if (performance.now() - lastSmooth > 1000) {
         const ss = sorted().filter((x) => x[0] <= t + 1);
         smooth = ss.length ? scoreChanges(ss, scoreOpts(game)) : null; lastSmooth = performance.now();
@@ -296,6 +312,20 @@ export function scanPanel(ctx) {
       h('div', { class: 'stat' }, h('div', { class: 'v' }, `${last('home') ?? '–'}:${last('away') ?? '–'}`), h('div', { class: 'l' }, 'Letzter Stand')),
       h('div', { class: 'stat' }, h('div', { class: 'v' }, `${ch.home.changes.length + ch.away.changes.length}`), h('div', { class: 'l' }, 'Stand-Änderungen')),
       h('div', { class: 'stat' }, h('div', { class: 'v' }, `${Math.round(readable * 100)} %`), h('div', { class: 'l' }, 'Lesbar')));
+    // Echte Genauigkeit: gegen das Play-by-Play (falls vorhanden)
+    const acc = accuracy(s.samples, scoreOpts(game));
+    const pct = (v) => (v === null || v === undefined ? '–' : `${Math.round(v * 100)} %`);
+    if (acc) {
+      stats.append(h('div', { class: 'stat', title: `Geprüft an ${acc.n} Bildern mit lesbarer Uhr: passt der Stand zum Play-by-Play an dieser Spielzeit (±8 s)?` },
+        h('div', { class: 'v' }, pct(acc.both)), h('div', { class: 'l' }, 'Genauigkeit (vs. Play-by-Play)')));
+      stats.append(h('p', { class: 'hint small', style: { gridColumn: '1 / -1' } },
+        `Gemessen an ${acc.n} Bildern: Verlauf Heim ${pct(acc.home)}, Gast ${pct(acc.away)} · einzelne Ablesung ohne Verlauf: Heim ${pct(acc.rawHome)}, Gast ${pct(acc.rawAway)}. `,
+        acc.both < 0.95 ? 'Unter 95 %: unter „Körbe“ falsche Stellen korrigieren und „Trainingsdaten exportieren“ – damit wird das Netz nachtrainiert.' : ''));
+    } else if (game.report?.actions) {
+      stats.append(h('p', { class: 'hint small', style: { gridColumn: '1 / -1' } }, 'Genauigkeit lässt sich messen, sobald die Spieluhr im Scan lesbar ist.'));
+    } else {
+      stats.append(h('p', { class: 'hint small', style: { gridColumn: '1 / -1' } }, 'Tipp: Play-by-Play hochladen (Tab „Spielbericht“) – dann misst die App hier die echte Genauigkeit des Scans.'));
+    }
     if (readable < 0.6) stats.append(h('p', { class: 'hint', style: { gridColumn: '1 / -1', color: 'var(--warn)' } }, 'Viele Ablesungen sind unlesbar. Mach unter „Anzeigetafel“ den 20-Stellen-Check und bring der Erkennung falsch gelesene Stellen bei.'));
     drawChart(ch);
   }
