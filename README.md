@@ -69,11 +69,13 @@ Bei jedem Push auf `main` geht die neue Version automatisch online.
 ```
 index.html, styles.css     Oberfläche
 src/core/                  Logik ohne Oberfläche (testbar mit Node)
-  net.js, model.js         Neuronales Netz für LED-Ziffern (im Browser, ohne Server/Schlüssel) + feste Ziffernplätze
-                           (findet die App im 20-Stellen-Check selbst) + gelernte Beispiele der eigenen Tafel
+  net.js, model.js         Neuronales Netz für LED-Ziffern (im Browser, ohne Server/Schlüssel), trainiert mit echten
+                           Hallenbildern + künstlichen Ziffern; Ziffernplätze sucht die App im 20-Stellen-Check selbst
+                           (Klasse "Platz verrutscht" hilft beim Einpassen), lernt Korrekturen der eigenen Tafel
+  board.js                 "Ganze Tafel markieren": findet Heim, Gast, Uhr, Viertel selbst (was sich ändert, ist Anzeige)
   digits.js                Ersatz-Erkennung ohne bekannte Ziffernplätze (blendet Beschriftungen per LED-Farbe aus)
-  timeline.js              Verlauf prüfen: Punkte steigen nur, Uhr läuft nur rückwärts; vergleicht jedes Bild
-                           mit denen davor und danach (Viterbi), kennt typische Lesefehler (14 -> 4, 8/0, 9/5)
+  timeline.js              Verlauf prüfen (Viterbi, mit den Wahrscheinlichkeiten des Netzes): Punkte steigen nur,
+                           Uhr läuft runter, steht oder zählt hoch (Pause/Auszeit), letzte Minute "55.2", Viertel steigt
   report-parse.js          TeamSL-Spielbericht auslesen (Port von spielbericht.py)
   pdf-words.js             PDF → Wörter mit Position (pdf.js)
   match.js                 Video-Körbe mit Bericht-Körben verknüpfen
