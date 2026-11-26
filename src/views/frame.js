@@ -1,6 +1,6 @@
 // Bildausschnitte aus dem Video holen und die Anzeigetafel lesen.
 import { recognize, addSamples, formatClock, ledMask } from '../core/digits.js';
-import { prepare, readSlots, glowMap, findSlots } from '../core/net.js';
+import { prepare, readSlots, glowMap, findSlots, refineLayout } from '../core/net.js';
 
 export const FIELD_DEFS = {
   home: { label: 'Heim-Punkte', color: '#6EE7B7', maxDigits: 3, required: true },
@@ -62,13 +62,20 @@ export function readImage(img, key, f, extra = {}) {
 export function layoutFrom(imgs, key, f) {
   if (!imgs.length) return null;
   const w = imgs[0].width, h = imgs[0].height;
-  const maps = imgs.filter((i) => i.width === w && i.height === h).map((i) => glowMap(i, ledMask));
-  return findSlots(maps, w, h, { maxDigits: f.maxDigits || FIELD_DEFS[key].maxDigits, clock: !!FIELD_DEFS[key].clock });
+  const same = imgs.filter((i) => i.width === w && i.height === h);
+  const opts = { maxDigits: f.maxDigits || FIELD_DEFS[key].maxDigits, clock: !!FIELD_DEFS[key].clock };
+  const rough = findSlots(same.map((i) => glowMap(i, ledMask)), w, h, opts);
+  // Feinsuche: Lage, Breite und Abstand der Plaetze so, dass das Netz in allen Bildern sicher liest
+  return rough ? refineLayout(same.map((i) => prepare(i)), rough, opts) : null;
 }
 
 export function shownValue(key, res) {
   if (!res || !res.text) return null;
-  if (FIELD_DEFS[key].clock) return formatClock(res.text);
+  if (FIELD_DEFS[key].clock) {
+    const m = res.raw?.match(/^x?(\d{1,2})(\d)x+$/);       // letzte Minute: "552x" = 55.2
+    if (m) return `${m[1]}.${m[2]}`;
+    return formatClock(res.text);
+  }
   return res.ok ? res.text : null;
 }
 
@@ -106,12 +113,15 @@ export function createReader(fields, { learn = true } = {}) {
       }
       out[k] = res;
     }
+    const P = {};
+    for (const [k, short] of [['home', 'h'], ['away', 'a'], ['clock', 'c'], ['period', 'p']]) if (out[k]?.nll) P[short] = out[k].nll;
     return {
       row: [
         out.home?.ok ? out.home.value : null,
         out.away?.ok ? out.away.value : null,
-        out.clock?.text ? out.clock.text : null,
+        out.clock?.net ? out.clock.raw : out.clock?.text ? out.clock.text : null,
         out.period?.ok ? out.period.value : null,
+        ...(Object.keys(P).length ? [P] : []),
       ],
       res: out,
     };

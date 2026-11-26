@@ -4,6 +4,15 @@ import { h, clear, toast, fmtTime, parseTime } from '../ui/dom.js';
 import { createReader, seekTo } from './frame.js';
 import { scoreChanges } from '../core/timeline.js';
 
+/** Uhr-Ablesung lesbar machen: "x915" -> 9:15, "552x" -> 55.2 (letzte Minute) */
+function rawClock(raw) {
+  if (!raw) return null;
+  const m = raw.match(/^x?(\d{1,2})(\d)x+$/);
+  if (m) return `${m[1]}.${m[2]}`;
+  const d = raw.replace(/x/g, '');
+  return d.length >= 3 ? `${d.slice(0, -2)}:${d.slice(-2)}` : d || null;
+}
+
 export function scanPanel(ctx) {
   const { game } = ctx;
   let running = false, stopFlag = false;
@@ -76,10 +85,10 @@ export function scanPanel(ctx) {
       const rate = (t - startT) / ((performance.now() - t0) / 1000);
       const eta = rate > 0 ? (to - t) / rate : 0;
       status.textContent = `${fmtTime(t)} von ${fmtTime(to)} · noch ca. ${fmtTime(eta)} · ${rate.toFixed(1)}× Echtzeit`;
-      const clock = r[2] ? `${r[2].slice(0, -2)}:${r[2].slice(-2)}` : null;
+      const clock = rawClock(r[2]);
       live.textContent = `Gelesen: Heim ${r[0] ?? '?'} · Gast ${r[1] ?? '?'}${clock ? ` · Uhr ${clock}` : ''}`;
       // geprueften Stand (Verlauf) alle paar Sekunden neu berechnen
-      if (performance.now() - lastSmooth > 3000) { smooth = scoreChanges(samples); lastSmooth = performance.now(); }
+      if (performance.now() - lastSmooth > 700) { smooth = scoreChanges(samples); lastSmooth = performance.now(); }
       const last = (side) => (smooth ? (smooth[side].changes.at(-1)?.to ?? smooth[side].start) : null);
       badge.textContent = `${fmtTime(t)}  ·  gelesen ${r[0] ?? '?'}:${r[1] ?? '?'}${clock ? `  ${clock}` : ''}  ·  Stand ${last('home') ?? '–'}:${last('away') ?? '–'}`;
       if (performance.now() - lastSave > 15000) {           // Zwischenstand sichern

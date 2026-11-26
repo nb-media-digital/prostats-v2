@@ -98,7 +98,7 @@ export function eventsPanel(ctx) {
         h('td', {}, h('button', { class: 'play', 'aria-label': 'Szene abspielen', disabled: r.t === null, onClick: (e) => { e.stopPropagation(); ctx.playScene(r.t); } }, '▶')),
         h('td', { class: 'num' }, fmtTime(r.t), when ? h('div', { class: 'dim small' }, when) : null),
         h('td', { class: `team-${r.side}` }, r.nr ? `#${r.nr} ${r.name || ''}` : sideName(r.side), r.nr ? h('div', { class: 'dim small' }, sideName(r.side)) : null),
-        h('td', { class: 'num' }, r.missed ? 'FW –' : `+${r.pts}`),
+        h('td', { class: 'num' }, r.missed ? 'FW –' : r.pts < 0 ? `${r.pts} (Korr.)` : `+${r.pts}`),
         h('td', { class: 'num' }, r.score || ''),
         h('td', {}, h('span', { class: `badge ${kind}`, title: r.note || '' }, r.ignored ? 'ignoriert' : label)));
       tbody.append(tr);
@@ -122,7 +122,7 @@ export function eventsPanel(ctx) {
         onChange: (e) => updateRow(r.id, { nr: e.target.value || null, status: 'ok' }) });
     editor.append(h('div', { class: 'card stack', style: { background: 'var(--panel2)' } },
       h('div', { class: 'row', style: { justifyContent: 'space-between' } },
-        h('h3', {}, `${sideName(r.side)} · ${r.missed ? 'Freiwurf daneben' : `+${r.pts}`} · ${r.score || ''}`),
+        h('h3', {}, `${sideName(r.side)} · ${r.missed ? 'Freiwurf daneben' : r.pts < 0 ? `Korrektur ${r.pts}` : `+${r.pts}`} · ${r.score || ''}`),
         h('span', { class: 'muted small' }, r.note || '')),
       h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Spieler'), playerInput),
       h('div', { class: 'row' },
