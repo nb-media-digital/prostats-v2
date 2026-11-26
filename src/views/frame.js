@@ -1,9 +1,11 @@
 // Bildausschnitte aus dem Video holen und die Anzeigetafel lesen.
-import { recognize, addSamples, formatClock } from '../core/digits.js';
+import { recognize, addSamples, formatClock, ledMask } from '../core/digits.js';
+import { prepare, readSlots, glowMap, findSlots } from '../core/net.js';
 
 export const FIELD_DEFS = {
   home: { label: 'Heim-Punkte', color: '#6EE7B7', maxDigits: 3, required: true },
   away: { label: 'Gast-Punkte', color: '#7CC4FF', maxDigits: 3, required: true },
+  // (3 Stellen nur, wenn die Box Platz fuer eine Hunderterstelle hat – das prueft die Platzsuche)
   clock: { label: 'Spieluhr', color: '#F5B94A', maxDigits: 4, clock: true, required: false },
   period: { label: 'Viertel', color: '#C3A6FF', maxDigits: 1, required: false },
 };
@@ -41,7 +43,27 @@ export function optsFor(key, f, extra = {}) {
 export function readField(video, key, f, extra = {}) {
   const img = grab(video, f);
   if (!img) return { img: null, res: null };
-  return { img, res: recognize(img, optsFor(key, f, extra)) };
+  return { img, res: readImage(img, key, f, extra) };
+}
+
+/**
+ * Ein Feld lesen. Sind die festen Ziffernplaetze bekannt (f.layout, aus dem 20-Stellen-Check),
+ * entscheidet das neuronale Netz je Platz: 0–9 oder leer. Sonst die alte Formerkennung.
+ */
+export function readImage(img, key, f, extra = {}) {
+  if (f.layout?.slots?.length && !extra.target) {
+    const r = readSlots(prepare(img), f.layout, { samples: f.samples });
+    return { ...r, empty: false, net: true, bin: null };
+  }
+  return recognize(img, optsFor(key, f, extra));
+}
+
+/** Feste Ziffernplaetze eines Felds aus mehreren Ausschnitten bestimmen. */
+export function layoutFrom(imgs, key, f) {
+  if (!imgs.length) return null;
+  const w = imgs[0].width, h = imgs[0].height;
+  const maps = imgs.filter((i) => i.width === w && i.height === h).map((i) => glowMap(i, ledMask));
+  return findSlots(maps, w, h, { maxDigits: f.maxDigits || FIELD_DEFS[key].maxDigits, clock: !!FIELD_DEFS[key].clock });
 }
 
 export function shownValue(key, res) {
@@ -78,7 +100,7 @@ export function createReader(fields, { learn = true } = {}) {
       st.last = val;
       // Dreimal hintereinander sicher derselbe Wert: Ziffern als Beispiel lernen
       // (nur, wenn die Segment-Erkennung das selbst so gelesen hat, damit sich keine Fehler hochschaukeln)
-      if (learn && val !== null && st.streak === 3 && res.conf >= 0.75 && !st.learned.has(val) && !FIELD_DEFS[k].clock && !res.digits.some((d) => d.learned)) {
+      if (learn && val !== null && st.streak === 3 && res.conf >= 0.75 && !st.learned.has(val) && !FIELD_DEFS[k].clock && !res.net && !res.digits.some((d) => d.learned)) {
         f.samples = addSamples(f.samples, res.digits, val, 6);
         st.learned.add(val); dirty = true;
       }
