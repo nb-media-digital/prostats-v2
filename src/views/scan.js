@@ -3,6 +3,7 @@
 import { h, clear, toast, fmtTime, parseTime } from '../ui/dom.js';
 import { createReader, seekTo } from './frame.js';
 import { scoreChanges, analyse } from '../core/timeline.js';
+import { correctionCard, exportTraining } from './correct.js';
 
 /** Uhr-Ablesung lesbar machen: "x915" -> 9:15, "552x" -> 55.2 (letzte Minute) */
 function rawClock(raw) {
@@ -41,6 +42,7 @@ export function scanPanel(ctx) {
   const stats = h('div', { class: 'stats' });
   const chart = h('canvas', { class: 'chart', 'aria-label': 'Spielstand-Verlauf, klicken springt im Video' });
   const live = h('div', { class: 'muted small num' }, '');
+  const fixHost = h('div');
 
   const el = h('div', { class: 'panel' },
     h('h2', {}, 'Video scannen'),
@@ -50,7 +52,11 @@ export function scanPanel(ctx) {
     progress, status, live, stats,
     h('h3', {}, 'Spielstand-Verlauf'),
     chart,
-    h('p', { class: 'hint small' }, 'Grün = Heim, Blau = Gast, orange = Auszeit (TO), grau = Pause, lila Linie = neues Viertel. Klick in den Verlauf springt an die Stelle im Video.'));
+    h('p', { class: 'hint small' }, 'Grün = Heim, Blau = Gast, orange = Auszeit (TO), grau = Pause, lila Linie = neues Viertel. Klick in den Verlauf springt an die Stelle im Video.'),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn', onClick: () => { clear(fixHost); fixHost.append(correctionCard(ctx, { onDone: () => { clear(fixHost); renderResult(); } })); } }, 'Stand an dieser Videostelle falsch?'),
+      h('button', { class: 'btn ghost', onClick: () => { const n = exportTraining(game); toast(n ? `${n} Korrekturen exportiert.` : 'Noch keine Korrekturen.', n ? 'ok' : 'info'); } }, 'Korrekturen exportieren')),
+    fixHost);
 
   function check() {
     const f = game.calibration?.fields || {};

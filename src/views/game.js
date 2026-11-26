@@ -55,7 +55,29 @@ export async function renderGame(root, id) {
     h('div', {}, game.video_name ? `Video „${game.video_name}“ wieder auswählen` : 'Spielvideo auswählen oder hierher ziehen'),
     h('div', { class: 'small dim' }, 'Das Video bleibt auf deinem Rechner und wird nicht hochgeladen.'),
     h('button', { class: 'btn primary', onClick: () => fileInput.click() }, 'Video auswählen'));
-  const stage = h('div', { class: 'stage' }, video, overlay, empty);
+  // Zoom: Video und Boxen liegen in einer Ebene, die vergroessert/verschoben werden kann (Mausrad, +/−, ziehen)
+  const zoomwrap = h('div', { class: 'zoomwrap' }, video, overlay);
+  const stage = h('div', { class: 'stage' }, zoomwrap, empty);
+  const zoom = { z: 1, x: 0, y: 0 };
+  const applyZoom = () => {
+    const W = stage.clientWidth, H = stage.clientHeight;
+    zoom.z = Math.min(8, Math.max(1, zoom.z));
+    zoom.x = Math.min(0, Math.max(W - W * zoom.z, zoom.x)); zoom.y = Math.min(0, Math.max(H - H * zoom.z, zoom.y));
+    zoomwrap.style.transform = `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.z})`;
+    zoomLabel.textContent = `${Math.round(zoom.z * 100)} %`;
+  };
+  const zoomAt = (f, cx, cy) => { const nz = Math.min(8, Math.max(1, zoom.z * f)); zoom.x = cx - ((cx - zoom.x) * nz) / zoom.z; zoom.y = cy - ((cy - zoom.y) * nz) / zoom.z; zoom.z = nz; applyZoom(); };
+  stage.addEventListener('wheel', (e) => {
+    if (!video.videoWidth) return;
+    e.preventDefault();
+    const r = stage.getBoundingClientRect();
+    zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  let pan = null;
+  stage.addEventListener('pointerdown', (e) => { if (ctx.draw || zoom.z <= 1 || e.button !== 0) return; pan = { x: e.clientX, y: e.clientY, zx: zoom.x, zy: zoom.y }; stage.setPointerCapture(e.pointerId); });
+  stage.addEventListener('pointermove', (e) => { if (!pan) return; zoom.x = pan.zx + e.clientX - pan.x; zoom.y = pan.zy + e.clientY - pan.y; applyZoom(); });
+  stage.addEventListener('pointerup', () => { pan = null; });
+  const zoomLabel = h('span', { class: 'small muted num' }, '100 %');
 
   const ctx = {
     game, video, stage, overlay, save, flush,
@@ -130,6 +152,9 @@ export async function renderGame(root, id) {
     h('button', { class: 'btn sm', title: 'Ein Bild zurück (,)', onClick: step(-1 / 30) }, '−1 Bild'),
     h('button', { class: 'btn sm', title: 'Ein Bild vor (.)', onClick: step(1 / 30) }, '+1 Bild'),
     seekbar, timeEl, speed,
+    h('button', { class: 'btn sm', title: 'Hineinzoomen (oder Mausrad über dem Video)', onClick: () => zoomAt(1.5, stage.clientWidth / 2, stage.clientHeight / 2) }, '＋'),
+    h('button', { class: 'btn sm', title: 'Herauszoomen', onClick: () => zoomAt(1 / 1.5, stage.clientWidth / 2, stage.clientHeight / 2) }, '－'),
+    h('button', { class: 'btn sm ghost', title: 'Zoom zurücksetzen', onClick: () => { zoom.z = 1; zoom.x = 0; zoom.y = 0; applyZoom(); } }, zoomLabel),
     h('button', { class: 'btn sm ghost', onClick: () => fileInput.click() }, 'Video wechseln'));
 
   const onKey = (e) => {
@@ -174,8 +199,8 @@ export async function renderGame(root, id) {
   const toNorm = (e) => {
     const rect = overlay.getBoundingClientRect(), r = contentRect(video);
     return {
-      x: Math.min(1, Math.max(0, (e.clientX - rect.left - r.x) / r.w)),
-      y: Math.min(1, Math.max(0, (e.clientY - rect.top - r.y) / r.h)),
+      x: Math.min(1, Math.max(0, ((e.clientX - rect.left) / zoom.z - r.x) / r.w)),
+      y: Math.min(1, Math.max(0, ((e.clientY - rect.top) / zoom.z - r.y) / r.h)),
     };
   };
   overlay.addEventListener('pointerdown', (e) => {

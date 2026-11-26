@@ -1,6 +1,7 @@
 // Schritt 4: Koerbe aus Video und Bericht zusammenfuehren, durchklicken, korrigieren, exportieren.
 import { h, clear, toast, fmtTime, download } from '../ui/dom.js';
 import { scoreChanges, smoothSamples } from '../core/timeline.js';
+import { correctionCard, exportTraining } from './correct.js';
 import { matchEvents, pointsByPlayer } from '../core/match.js';
 
 const STATUS = { ok: ['ok', 'ok'], pruefen: ['prüfen', 'warn'], geschaetzt: ['geschätzt', ''] };
@@ -72,7 +73,8 @@ export function eventsPanel(ctx) {
     head.append(h('div', { class: 'row' },
       h('button', { class: 'btn primary', disabled: !hasScan, onClick: runMatch }, game.events?.length ? 'Neu abgleichen' : 'Abgleichen'),
       game.events?.length ? h('button', { class: 'btn', onClick: exportJson }, 'Export JSON') : null,
-      game.events?.length ? h('button', { class: 'btn', onClick: exportCsv }, 'Export CSV') : null));
+      game.events?.length ? h('button', { class: 'btn', onClick: exportCsv }, 'Export CSV') : null,
+      game.calibration?.training?.length ? h('button', { class: 'btn ghost', title: 'Deine Korrekturen als Datei – schick sie, dann lernt das nächste Update daraus', onClick: () => toast(`${exportTraining(game)} Korrekturen exportiert.`, 'ok') }, `Korrekturen exportieren (${game.calibration.training.length})`) : null));
     if (!game.events?.length) return;
     const players = new Map();
     for (const r of game.events) if (r.nr) players.set(`${r.side}|${r.nr}`, `${r.side === 'home' ? 'H' : 'G'} #${r.nr} ${r.name || ''}`);
@@ -129,7 +131,12 @@ export function eventsPanel(ctx) {
         h('button', { class: 'btn', disabled: r.t === null, onClick: () => ctx.playScene(r.t) }, '▶ Szene abspielen'),
         h('button', { class: 'btn', title: 'Zeit des Korbs auf die aktuelle Videoposition setzen', onClick: () => updateRow(r.id, { t: Math.round(ctx.video.currentTime * 10) / 10, src: 'manuell', status: 'ok' }) }, 'Zeit = Videoposition'),
         r.status !== 'ok' ? h('button', { class: 'btn', onClick: () => updateRow(r.id, { status: 'ok' }) }, 'Passt') : null,
-        h('button', { class: 'btn ghost', onClick: () => updateRow(r.id, { ignored: !r.ignored }) }, r.ignored ? 'Wieder aufnehmen' : 'Ignorieren'))));
+        h('button', { class: 'btn ghost', onClick: () => updateRow(r.id, { ignored: !r.ignored }) }, r.ignored ? 'Wieder aufnehmen' : 'Ignorieren'),
+        h('button', { class: 'btn ghost', title: 'Stand an der aktuellen Videostelle korrigieren – die App lernt daraus', onClick: () => {
+          const host = h('div');
+          editor.append(host);
+          host.append(correctionCard(ctx, { onDone: () => { host.remove(); if (!game.events?.some((x) => x.edited)) runMatch(); else toast('Verlauf korrigiert. „Neu abgleichen“ übernimmt es in die Körbe.', 'info'); } }));
+        } }, 'Stand hier falsch?'))));
   }
 
   function renderSummary() {
