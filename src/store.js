@@ -134,7 +134,7 @@ const cloud = {
     return rows[0];
   },
   async remove(id) { return q((await sb()).from('games').delete().eq('id', id)); },
-  async listPresets() { return q((await sb()).from('hall_presets').select('*').order('name')); },
+  async listPresets() { return (await q((await sb()).from('hall_presets').select('*').order('name'))).filter((p) => !p.name.startsWith('§team:')); },
   async savePreset(name, calibration) {
     const c = await sb();
     await q(c.from('hall_presets').delete().eq('name', name));
@@ -144,3 +144,66 @@ const cloud = {
 };
 
 export const db = remote ? cloud : local;
+
+// ---- Mannschaften mit Kader ---------------------------------------------------
+// Team = { id, name, color, players: [{ nr, name }] }.
+// Cloud: eigene Tabelle "teams" (supabase/teams.sql). Gibt es die noch nicht, liegen die Teams in
+// "hall_presets" (Name mit Praefix, Daten in calibration) – funktioniert sofort, ohne Datenbank-Änderung.
+const TEAM_PREFIX = '§team:';
+const LS_TEAMS = 'ps2:teams';
+let teamTable = null;   // true = Tabelle "teams" vorhanden, false = Ausweichen auf hall_presets
+
+async function hasTeamTable() {
+  if (teamTable !== null) return teamTable;
+  const { error } = await (await sb()).from('teams').select('id').limit(1);
+  teamTable = !error;
+  return teamTable;
+}
+const fromPreset = (p) => ({ id: p.id, name: p.name.slice(TEAM_PREFIX.length), color: p.calibration?.color || '#1D4ED8', players: p.calibration?.players || [] });
+
+export const teams = {
+  async list() {
+    if (!remote) return readLS(LS_TEAMS).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    const c = await sb();
+    if (await hasTeamTable()) return q(c.from('teams').select('id,name,color,players').order('name'));
+    const rows = await q(c.from('hall_presets').select('*').like('name', `${TEAM_PREFIX}%`).order('name'));
+    return rows.map(fromPreset);
+  },
+  async save(team) {
+    const t = { name: team.name.trim(), color: team.color || '#1D4ED8', players: (team.players || []).filter((p) => p.nr !== null && p.nr !== '' && !Number.isNaN(p.nr)) };
+    if (!remote) {
+      const all = readLS(LS_TEAMS);
+      const id = team.id || uid();
+      writeLS(LS_TEAMS, [...all.filter((x) => x.id !== id), { id, ...t }]);
+      return { id, ...t };
+    }
+    const c = await sb();
+    if (await hasTeamTable()) {
+      if (team.id) return q(c.from('teams').update(t).eq('id', team.id).select('id,name,color,players').single());
+      return q(c.from('teams').insert(t).select('id,name,color,players').single());
+    }
+    const row = { name: TEAM_PREFIX + t.name, calibration: { kind: 'team', color: t.color, players: t.players } };
+    if (team.id) return fromPreset(await q(c.from('hall_presets').update(row).eq('id', team.id).select('*').single()));
+    return fromPreset(await q(c.from('hall_presets').insert(row).select('*').single()));
+  },
+  async remove(id) {
+    if (!remote) { writeLS(LS_TEAMS, readLS(LS_TEAMS).filter((x) => x.id !== id)); return; }
+    const c = await sb();
+    if (await hasTeamTable()) return q(c.from('teams').delete().eq('id', id));
+    return q(c.from('hall_presets').delete().eq('id', id));
+  },
+};
+
+// ---- Fernbedienung (Supabase Realtime, Broadcast – ohne Tabelle) ---------------
+/** Kanal fuer ein Spiel. key = zufaelliger Code aus dem QR-Code. onMsg({ event, payload }). */
+export async function remoteChannel(gameId, key, onMsg) {
+  if (!remote) return null;
+  const c = await sb();
+  const ch = c.channel(`ps2-remote-${gameId}-${key}`, { config: { broadcast: { self: false, ack: false } } });
+  for (const ev of ['cmd', 'state', 'hello']) ch.on('broadcast', { event: ev }, (m) => onMsg({ event: ev, payload: m.payload }));
+  await new Promise((resolve) => ch.subscribe((status) => { if (status === 'SUBSCRIBED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') resolve(status); }));
+  return {
+    send: (event, payload) => ch.send({ type: 'broadcast', event, payload }),
+    close: () => c.removeChannel(ch),
+  };
+}

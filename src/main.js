@@ -5,6 +5,8 @@ import { renderLogin } from './views/login.js';
 import { renderGames } from './views/games.js';
 import { renderGame } from './views/game.js';
 import { renderLive } from './views/live.js';
+import { renderTeams } from './views/teams.js';
+import { renderRemote } from './views/remote.js';
 
 const app = document.getElementById('app');
 let current = null;   // aktuelle Ansicht (mit destroy)
@@ -20,6 +22,9 @@ async function route() {
   host.style.display = 'contents';
   app.append(host);
   try {
+    // Fernbedienung: ohne Login (der Code im Link ist der Schluessel)
+    const r = location.hash.match(/^#\/fern\/([\w-]+)\/(\w+)/);
+    if (r) { const v = await renderRemote(host, r[1], r[2]); if (my !== seq) { v?.destroy?.(); host.remove(); return; } current = v; return; }
     const session = await store.getSession();
     let view;
     if (my !== seq) return;
@@ -28,6 +33,7 @@ async function route() {
       const m = location.hash.match(/^#\/spiel\/([\w-]+)/);
       const l = location.hash.match(/^#\/(live|zaehlen)\/([\w-]+)/);
       if (l) view = await renderLive(host, l[2], l[1] === 'zaehlen' ? 'video' : 'kamera');
+      else if (location.hash.startsWith('#/teams')) view = await renderTeams(host, session);
       else view = m ? await renderGame(host, m[1], session) : await renderGames(host, session);
     }
     if (my !== seq) { view?.destroy?.(); host.remove(); return; }
