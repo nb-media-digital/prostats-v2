@@ -8,6 +8,9 @@ export const FIELD_DEFS = {
   // (3 Stellen nur, wenn die Box Platz fuer eine Hunderterstelle hat – das prueft die Platzsuche)
   clock: { label: 'Spieluhr', color: '#F5B94A', maxDigits: 4, clock: true, required: false },
   period: { label: 'Viertel', color: '#C3A6FF', maxDigits: 1, required: false },
+  foulsHome: { label: 'Teamfouls Heim', color: '#F08A9C', maxDigits: 1, required: false },
+  foulsAway: { label: 'Teamfouls Gast', color: '#F0B08A', maxDigits: 1, required: false },
+  shot: { label: '24-Sekunden-Uhr', color: '#E8EEEA', maxDigits: 2, required: false },
 };
 
 /** Wo das Videobild im Element liegt (wegen object-fit: contain). */
@@ -114,7 +117,7 @@ export function createReader(fields, { learn = true } = {}) {
       out[k] = res;
     }
     const P = {};
-    for (const [k, short] of [['home', 'h'], ['away', 'a'], ['clock', 'c'], ['period', 'p']]) if (out[k]?.nll) P[short] = out[k].nll;
+    for (const [k, short] of [['home', 'h'], ['away', 'a'], ['clock', 'c'], ['period', 'p'], ['foulsHome', 'fh'], ['foulsAway', 'fa'], ['shot', 's']]) if (out[k]?.nll) P[short] = out[k].nll;
     return {
       row: [
         out.home?.ok ? out.home.value : null,

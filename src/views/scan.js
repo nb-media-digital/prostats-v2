@@ -2,7 +2,7 @@
 // Laeuft lokal im Browser: das Video spielt mit bis zu 16-facher Geschwindigkeit, du siehst den Stand live.
 import { h, clear, toast, fmtTime, parseTime } from '../ui/dom.js';
 import { createReader, seekTo } from './frame.js';
-import { scoreChanges } from '../core/timeline.js';
+import { scoreChanges, analyse } from '../core/timeline.js';
 
 /** Uhr-Ablesung lesbar machen: "x915" -> 9:15, "552x" -> 55.2 (letzte Minute) */
 function rawClock(raw) {
@@ -23,6 +23,14 @@ export function scanPanel(ctx) {
     h('option', { value: '1' }, '1 Ablesung pro Sekunde'),
     h('option', { value: '0.5' }, '2 Ablesungen pro Sekunde (genauer)'));
   if (game.scan?.step === 0.5) stepSel.value = '0.5';
+  // Mehrere Spuren = mehrere Videos gleichzeitig (jedes mit 16-facher Geschwindigkeit)
+  const trackSel = h('select', { 'aria-label': 'Scan-Geschwindigkeit' },
+    h('option', { value: '1' }, '16× (1 Spur)'),
+    h('option', { value: '2' }, '32× (2 Spuren)'),
+    h('option', { value: '3' }, '48× (3 Spuren)'),
+    h('option', { value: '4' }, '64× (4 Spuren)'));
+  trackSel.value = localStorage.getItem('ps2:tracks') || '2';
+  trackSel.addEventListener('change', () => { try { localStorage.setItem('ps2:tracks', trackSel.value); } catch { /* egal */ } });
 
   const bar = h('div');
   const progress = h('div', { class: 'progress' }, bar);
@@ -36,19 +44,39 @@ export function scanPanel(ctx) {
 
   const el = h('div', { class: 'panel' },
     h('h2', {}, 'Video scannen'),
-    h('p', { class: 'hint' }, 'Der Scan liest die Anzeigetafel in festen Abständen ab und merkt sich jede Änderung des Spielstands. Alles läuft auf deinem Rechner, ohne Upload und ohne KI-Kosten. Das Video läuft dabei mit bis zu 16-facher Geschwindigkeit und du siehst live, was gelesen wird. 2 Stunden Video dauern etwa 8–15 Minuten; du kannst pausieren und später fortsetzen.'),
-    h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Von'), fromInput, h('span', { class: 'small muted' }, 'bis'), toInput, stepSel),
+    h('p', { class: 'hint' }, 'Der Scan liest die Anzeigetafel in festen Abständen ab und merkt sich jede Änderung des Spielstands. Alles läuft auf deinem Rechner, ohne Upload und ohne KI-Kosten. Das Video läuft dabei sichtbar mit 16-facher Geschwindigkeit, mit mehreren Spuren gleichzeitig (32× bis 64×). Bei 2 Stunden Video und 4 Spuren sind das etwa 2–4 Minuten, je nach Rechner. Du kannst pausieren und später fortsetzen.'),
+    h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Von'), fromInput, h('span', { class: 'small muted' }, 'bis'), toInput, stepSel, trackSel),
     h('div', { class: 'row' }, startBtn, resumeBtn, stopBtn),
     progress, status, live, stats,
     h('h3', {}, 'Spielstand-Verlauf'),
     chart,
-    h('p', { class: 'hint small' }, 'Grün = Heim, Blau = Gast. Klick in den Verlauf springt an die Stelle im Video.'));
+    h('p', { class: 'hint small' }, 'Grün = Heim, Blau = Gast, orange = Auszeit (TO), grau = Pause, lila Linie = neues Viertel. Klick in den Verlauf springt an die Stelle im Video.'));
 
   function check() {
     const f = game.calibration?.fields || {};
     if (!ctx.url) { toast('Bitte zuerst das Video auswählen.', 'err'); return false; }
     if (!f.home || !f.away) { toast('Bitte zuerst unter „Anzeigetafel“ die Boxen für Heim und Gast setzen.', 'err'); return false; }
     return true;
+  }
+
+  // Noch zu scannende Abschnitte: bei "Fortsetzen" aus dem gesicherten Stand, sonst der ganze Bereich
+  function todoOf(prev, from, to, step) {
+    if (prev?.todo) return prev.todo.map(([a, b]) => [a, b]).filter(([a, b]) => b - a > step * 0.5);
+    if (prev?.doneUntil !== undefined) return prev.doneUntil + step <= to ? [[prev.doneUntil + step, to]] : [];
+    return [[from, to]];
+  }
+  // Abschnitte auf n Spuren verteilen (etwa gleich lang)
+  function splitTodo(todo, n) {
+    const total = todo.reduce((s, [a, b]) => s + (b - a), 0), per = total / n, out = Array.from({ length: n }, () => []);
+    let k = 0, acc = 0;
+    for (let [a, b] of todo) {
+      while (b - a > 1e-6) {
+        const room = per - acc, take = k === n - 1 ? b - a : Math.min(room, b - a);
+        out[k].push([a, a + take]); a += take; acc += take;
+        if (acc >= per - 1e-6 && k < n - 1) { k++; acc = 0; }
+      }
+    }
+    return out.filter((x) => x.length);
   }
 
   async function start(resume) {
@@ -60,80 +88,133 @@ export function scanPanel(ctx) {
     const from = resume && prev ? prev.from : Math.max(0, parseTime(fromInput.value) ?? 0);
     const to = resume && prev ? prev.to : Math.min(duration, parseTime(toInput.value) || duration);
     const samples = resume && prev ? [...prev.samples] : [];
-    let nextT = resume && prev?.doneUntil !== undefined ? prev.doneUntil + step : from;
-    if (nextT > to) return toast('Scan ist schon fertig.', 'ok');
+    const todo = todoOf(resume ? prev : null, from, to, step);
+    if (!todo.length) return toast('Scan ist schon fertig.', 'ok');
+    const fast = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
+    const nTracks = fast ? Math.max(1, Number(trackSel.value) || 1) : 1;
+    const plan = splitTodo(todo, nTracks);
+    const totalTodo = todo.reduce((s, [a, b]) => s + (b - a), 0);
 
     running = true; stopFlag = false; updateButtons();
-    // Arbeitskopie der Felder: der Leser stellt sich unterwegs selbst nach und lernt neue Beispiele
     const calibration = structuredClone(game.calibration);
-    const reader = createReader(calibration.fields);
-    const t0 = performance.now(), startT = nextT;
-    let lastSave = performance.now(), lastSmooth = 0, smooth = null, doneUntil = nextT - step;
+    const t0 = performance.now();
+    let lastSave = performance.now(), lastSmooth = 0, smooth = null, processed = 0;
     const badge = h('div', { class: 'live-badge num' }, 'Scan startet …');
-    ctx.stage.append(badge);
+    const strip = h('div', { class: 'track-strip' });
+    ctx.stage.append(badge, strip);
     const wasMuted = video.muted;
+    // sortiert, doppelte Ablesungen (Spur-Grenzen, Nachlesen) zusammengefasst
+    const sorted = () => {
+      const out = [];
+      for (const x of [...samples].sort((p, q) => p[0] - q[0])) if (!out.length || x[0] - out[out.length - 1][0] >= step * 0.6) out.push(x);
+      return out;
+    };
 
-    // Schnell: das sichtbare Video laeuft mit bis zu 16-facher Geschwindigkeit, gelesen wird jedes passende Bild.
-    // So siehst du mit, wo der Scan gerade ist. Kein Springen im Video noetig (das war der langsame Teil).
-    const fast = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
-    const onSample = (t) => {
-      const { row: r } = reader.read(video);
+    // Jede Spur: eigenes Video (Spur 1 = das grosse sichtbare), spielt mit 16-facher Geschwindigkeit,
+    // liest in jedem passenden Bild die Tafel. Mehrere Spuren laufen gleichzeitig -> 32x, 48x, 64x.
+    const tracks = plan.map((chunks, i) => {
+      let v = video;
+      if (i > 0) {
+        v = document.createElement('video');
+        v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = ctx.url;
+        strip.append(h('div', { class: 'track' }, v, h('span', { class: 'small' }, `Spur ${i + 1}`)));
+      }
+      return { v, chunks, pos: chunks[0][0], reader: createReader(calibration.fields, { learn: false }), last: null, rate: 16 };
+    });
+
+    const onSample = (tr, t) => {
+      const { row: r } = tr.reader.read(tr.v);
       samples.push([Math.round(t * 100) / 100, ...r]);
-      doneUntil = t;
-      const done = (t - from) / (to - from || 1);
+      processed += step;
+      tr.last = r;
+      const done = processed / (totalTodo || 1);
       bar.style.width = `${Math.min(100, done * 100).toFixed(1)}%`;
-      const rate = (t - startT) / ((performance.now() - t0) / 1000);
-      const eta = rate > 0 ? (to - t) / rate : 0;
-      status.textContent = `${fmtTime(t)} von ${fmtTime(to)} · noch ca. ${fmtTime(eta)} · ${rate.toFixed(1)}× Echtzeit`;
+      const rate = processed / ((performance.now() - t0) / 1000);
+      const eta = rate > 0 ? (totalTodo - processed) / rate : 0;
+      status.textContent = `${Math.round(done * 100)} % · noch ca. ${fmtTime(eta)} · ${rate.toFixed(0)}× Echtzeit · ${tracks.length} ${tracks.length === 1 ? 'Spur' : 'Spuren'}`;
+      if (tr !== tracks[0]) return;
       const clock = rawClock(r[2]);
-      live.textContent = `Gelesen: Heim ${r[0] ?? '?'} · Gast ${r[1] ?? '?'}${clock ? ` · Uhr ${clock}` : ''}`;
-      // geprueften Stand (Verlauf) alle paar Sekunden neu berechnen
-      if (performance.now() - lastSmooth > 700) { smooth = scoreChanges(samples); lastSmooth = performance.now(); }
+      live.textContent = `Spur 1 bei ${fmtTime(t)} · gelesen: Heim ${r[0] ?? '?'} · Gast ${r[1] ?? '?'}${clock ? ` · Uhr ${clock}` : ''}`;
+      if (performance.now() - lastSmooth > 1000) {
+        const ss = sorted().filter((x) => x[0] <= t + 1);
+        smooth = ss.length ? scoreChanges(ss) : null; lastSmooth = performance.now();
+      }
       const last = (side) => (smooth ? (smooth[side].changes.at(-1)?.to ?? smooth[side].start) : null);
       badge.textContent = `${fmtTime(t)}  ·  gelesen ${r[0] ?? '?'}:${r[1] ?? '?'}${clock ? `  ${clock}` : ''}  ·  Stand ${last('home') ?? '–'}:${last('away') ?? '–'}`;
-      if (performance.now() - lastSave > 15000) {           // Zwischenstand sichern
-        ctx.save({ scan: { step, from, to, samples, doneUntil: t }, ...(reader.takeDirty() ? { calibration: structuredClone(calibration) } : {}) });
-        lastSave = performance.now();
-        renderResult();
-      }
     };
+    const remaining = () => tracks.flatMap((tr) => tr.chunks.length ? [[tr.pos, tr.chunks[0][1]], ...tr.chunks.slice(1)] : []).filter(([a, b]) => b - a > step * 0.5);
+    const saver = setInterval(() => {                       // Zwischenstand sichern (Fortsetzen moeglich)
+      if (!running) return;
+      ctx.save({ scan: { step, from, to, samples: sorted(), todo: remaining() } });
+      renderResult();
+    }, 15000);
+
+    async function runTrack(tr) {
+      const v = tr.v;
+      if (v !== video) await new Promise((res) => { if (v.readyState >= 2) res(); else { v.onloadeddata = res; v.onerror = res; } });
+      while (tr.chunks.length && !stopFlag) {
+        const [a, b] = tr.chunks[0];
+        let nextT = Math.max(a, tr.pos);
+        if (fast) {
+          v.pause();
+          await seekTo(v, nextT);
+          v.playbackRate = tr.rate;
+          await new Promise((resolve) => {
+            let late = 0, n = 0;
+            const tick = (now, meta) => {
+              const mt = meta.mediaTime ?? v.currentTime;
+              if (stopFlag || mt >= b - 1e-3 || v.ended) { resolve(); return; }
+              if (mt + 1e-3 >= nextT) {
+                // Kommt der Rechner nicht hinterher (Bilder fallen aus), Tempo dieser Spur etwas senken
+                n++; if (mt > nextT + step * 1.2) late++;
+                if (n >= 20) { if (late / n > 0.1 && tr.rate > 4) { tr.rate = Math.max(4, Math.round(tr.rate * 0.75)); v.playbackRate = tr.rate; } else if (late === 0 && tr.rate < 16) { tr.rate = Math.min(16, tr.rate + 2); v.playbackRate = tr.rate; } n = 0; late = 0; }
+                onSample(tr, mt);
+                nextT = Math.max(nextT + step, Math.floor(mt / step) * step + step);
+                tr.pos = nextT;
+              }
+              v.requestVideoFrameCallback(tick);
+            };
+            v.requestVideoFrameCallback(tick);
+            v.addEventListener('ended', () => resolve(), { once: true });
+            const guard = setInterval(() => {
+              if (!running || stopFlag) { clearInterval(guard); return; }
+              if (v.paused && !v.ended) v.play().catch(() => {});
+            }, 1000);
+            v.play().catch((err) => { toast(`Video startet nicht: ${err.message}`, 'err'); resolve(); });
+          });
+          v.pause();
+        } else {
+          for (; nextT <= b + 1e-6 && !stopFlag; nextT += step) { await seekTo(v, nextT); onSample(tr, nextT); tr.pos = nextT + step; }
+        }
+        if (!stopFlag) { tr.chunks.shift(); if (tr.chunks.length) tr.pos = tr.chunks[0][0]; }
+      }
+    }
+
     try {
-      if (fast) {
-        video.pause(); video.muted = true;
-        await seekTo(video, nextT);
-        video.playbackRate = 16;
-        await new Promise((resolve) => {
-          let stalled = 0;
-          const tick = (now, meta) => {
-            const mt = meta.mediaTime ?? video.currentTime;
-            if (stopFlag || mt >= to - 1e-3 || video.ended) { resolve(); return; }
-            if (mt + 1e-3 >= nextT) {
-              onSample(mt);
-              nextT = Math.max(nextT + step, Math.floor(mt / step) * step + step);
-            }
-            video.requestVideoFrameCallback(tick);
-          };
-          video.requestVideoFrameCallback(tick);
-          video.addEventListener('ended', () => resolve(), { once: true });
-          // Sicherheitsnetz: bleibt das Video haengen (z. B. Tab im Hintergrund), weiter anstossen
-          const guard = setInterval(() => {
-            if (!running || stopFlag) { clearInterval(guard); return; }
-            if (video.paused && !video.ended) video.play().catch(() => {});
-            stalled = video.currentTime;
-          }, 1000);
-          video.play().catch((err) => { toast(`Video startet nicht: ${err.message}`, 'err'); resolve(); });
-        });
-        video.pause();
-      } else {
-        // Fallback fuer Browser ohne requestVideoFrameCallback: Bild fuer Bild anspringen
-        for (; nextT <= to + 1e-6 && !stopFlag; nextT += step) { await seekTo(video, nextT); onSample(nextT); }
+      video.pause(); video.muted = true;
+      await Promise.all(tracks.map(runTrack));
+      // Luecken (ausgefallene Bilder) gezielt nachlesen
+      if (!stopFlag && fast) {
+        const ts = sorted().map((x) => x[0]);
+        const miss = [];
+        for (let i = 1; i < ts.length; i++) for (let t = ts[i - 1] + step; t < ts[i] - step * 0.5; t += step) miss.push(t);
+        let k = 0;
+        for (const t of miss) {
+          if (stopFlag) break;
+          await seekTo(video, t); onSample(tracks[0], t);
+          if (++k % 10 === 0) status.textContent = `Lücken nachlesen: ${k} von ${miss.length}`;
+        }
       }
     } catch (err) {
       toast(`Scan unterbrochen: ${err.message}`, 'err');
     }
+    clearInterval(saver);
     video.playbackRate = 1; video.muted = wasMuted; badge.remove();
-    const finished = doneUntil >= to - step * 1.5;
-    ctx.save({ scan: { step, from, to, samples, doneUntil: Math.min(doneUntil, to), finished }, ...(reader.takeDirty() ? { calibration: structuredClone(calibration) } : {}) }, true);
+    for (const tr of tracks) if (tr.v !== video) { tr.v.pause(); tr.v.removeAttribute('src'); tr.v.load(); }
+    strip.remove();
+    const left = remaining();
+    const finished = !left.length;
+    ctx.save({ scan: { step, from, to, samples: sorted(), todo: left, doneUntil: finished ? to : undefined, finished } }, true);
     running = false;
     updateButtons(); renderResult(); ctx.refreshTabs();
     toast(stopFlag ? 'Scan pausiert und gesichert.' : 'Scan fertig.', 'ok');
@@ -145,8 +226,9 @@ export function scanPanel(ctx) {
     resumeBtn.style.display = !running && s?.samples?.length && !s.finished ? '' : 'none';
     stopBtn.style.display = running ? '' : 'none';
     if (!running && s) {
-      bar.style.width = `${Math.min(100, (((s.doneUntil ?? s.to) - s.from) / ((s.to - s.from) || 1)) * 100)}%`;
-      status.textContent = s.finished ? `Fertig: ${s.samples.length} Ablesungen von ${fmtTime(s.from)} bis ${fmtTime(s.to)}.` : `Pausiert bei ${fmtTime(s.doneUntil)}.`;
+      const open = s.finished ? 0 : s.todo ? s.todo.reduce((a, [x, y]) => a + (y - x), 0) : s.to - (s.doneUntil ?? s.from);
+      bar.style.width = `${Math.min(100, (1 - open / ((s.to - s.from) || 1)) * 100)}%`;
+      status.textContent = s.finished ? `Fertig: ${s.samples.length} Ablesungen von ${fmtTime(s.from)} bis ${fmtTime(s.to)}.` : `Pausiert, noch ${fmtTime(open)} Video offen.`;
     }
   }
 
@@ -155,7 +237,9 @@ export function scanPanel(ctx) {
     clear(stats);
     if (!s?.samples?.length) { drawChart(); return; }
     const ch = scoreChanges(s.samples);
-    const readable = s.samples.filter((x) => x[1] !== null && x[2] !== null).length / s.samples.length;
+    // lesbar = Bilder, zu denen der gefundene Stand passt (verdeckte/verschobene Tafel zaehlt nicht)
+    const bl = (side) => ch[side].blocked || [];
+    const readable = s.samples.filter((x, i) => !bl('home')[i] && !bl('away')[i]).length / s.samples.length;
     const last = (side) => (ch[side].changes.length ? ch[side].changes[ch[side].changes.length - 1].to : ch[side].start);
     stats.append(
       h('div', { class: 'stat' }, h('div', { class: 'v' }, `${last('home') ?? '–'}:${last('away') ?? '–'}`), h('div', { class: 'l' }, 'Letzter Stand')),
@@ -181,12 +265,28 @@ export function scanPanel(ctx) {
     const maxScore = Math.max(10, ...[...ch.home.changes, ...ch.away.changes].map((c) => c.to));
     const X = (t) => 8 + ((t - t0) / (t1 - t0)) * (W - 16);
     const Y = (v) => H - 10 - (v / maxScore) * (H - 22);
+    // Auszeiten, Pausen und Viertelanfaenge (aus der Spieluhr)
+    const a = analyse(s.samples);
+    g.font = '600 10px Inter, sans-serif';
+    for (const b of a.breaks) {
+      const x0 = X(b.from), x1 = Math.max(X(b.to), x0 + 2);
+      g.fillStyle = b.kind === 'auszeit' ? 'rgba(245,185,74,0.22)' : 'rgba(125,139,132,0.18)';
+      g.fillRect(x0, 2, x1 - x0, H - 4);
+      g.fillStyle = b.kind === 'auszeit' ? '#F5B94A' : '#7D8B84';
+      if (x1 - x0 > 8 || b.kind === 'auszeit') g.fillText(b.kind === 'auszeit' ? 'TO' : 'Pause', x0 + 2, 12);
+    }
+    for (const i of a.starts) {
+      const x = X(s.samples[i][0]);
+      g.strokeStyle = 'rgba(195,166,255,0.6)'; g.lineWidth = 1; g.setLineDash([3, 3]);
+      g.beginPath(); g.moveTo(x, 2); g.lineTo(x, H - 2); g.stroke(); g.setLineDash([]);
+      g.fillStyle = '#C3A6FF'; g.fillText(`V${a.period[i] ?? ''}`, x + 3, H - 4);
+    }
     for (const [side, color] of [['home', '#6EE7B7'], ['away', '#7CC4FF']]) {
       g.strokeStyle = color; g.lineWidth = 2; g.beginPath();
       let v = ch[side].start ?? 0;
       g.moveTo(X(t0), Y(v));
       for (const c of ch[side].changes) { g.lineTo(X(c.t), Y(v)); v = c.to; g.lineTo(X(c.t), Y(v)); }
-      g.lineTo(X(s.doneUntil ?? t1), Y(v));
+      g.lineTo(X(s.finished ? t1 : (s.samples.at(-1)?.[0] ?? t1)), Y(v));
       g.stroke();
     }
     const cur = ctx.video.currentTime;

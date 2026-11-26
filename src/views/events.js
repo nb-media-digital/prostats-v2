@@ -93,7 +93,7 @@ export function eventsPanel(ctx) {
     const tbody = h('tbody');
     for (const r of rows) {
       const [label, kind] = STATUS[r.status] || [r.status, ''];
-      const when = [r.viertel ? `V${r.viertel}` : '', r.clock || (r.minute ? `Min ${r.minute}` : '')].filter(Boolean).join(' · ');
+      const when = [r.viertel ? `V${r.viertel}` : '', r.clock || (r.minute ? `Min ${r.minute}` : ''), r.shot !== null && r.shot !== undefined ? `24s: ${r.shot}` : ''].filter(Boolean).join(' · ');
       const tr = h('tr', { class: `${r.id === selected ? 'sel' : ''} ${r.ignored ? 'ignored' : ''}`, onClick: () => { selected = r.id; render(); } },
         h('td', {}, h('button', { class: 'play', 'aria-label': 'Szene abspielen', disabled: r.t === null, onClick: (e) => { e.stopPropagation(); ctx.playScene(r.t); } }, '▶')),
         h('td', { class: 'num' }, fmtTime(r.t), when ? h('div', { class: 'dim small' }, when) : null),
@@ -157,7 +157,7 @@ export function eventsPanel(ctx) {
   function exportRows() {
     return (game.events || []).filter((r) => !r.ignored).map((r) => ({
       team: r.side === 'home' ? 'heim' : 'gast', mannschaft: sideName(r.side), videozeit_s: r.t, viertel: r.viertel ?? null,
-      spieluhr: r.clock ?? null, spielminute: r.minute ?? null, trikot: r.nr ?? null, name: r.name || null,
+      spieluhr: r.clock ?? null, spielminute: r.minute ?? null, wurfuhr_24s: r.shot ?? null, teamfouls: r.fouls ?? null, trikot: r.nr ?? null, name: r.name || null,
       punkte: r.missed ? 0 : r.pts, freiwurf_daneben: !!r.missed, stand: r.score, status: r.status,
     }));
   }
