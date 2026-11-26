@@ -100,7 +100,7 @@ export function reportPanel(ctx) {
     if (!r) { body.append(h('p', { class: 'muted' }, 'Noch kein Bericht geladen.')); return; }
     const swap = !!game.report_swap;
     const nameA = r.kopf?.team_a || 'Team A', nameB = r.kopf?.team_b || 'Team B';
-    body.append(
+    body.append(...[
       h('div', { class: 'row' },
         h('span', { class: `badge ${r.probleme.length ? 'warn' : 'ok'}` }, r.probleme.length ? `${r.probleme.length} Hinweise` : 'Prüfung ok'),
         h('span', { class: 'muted small' }, [r.quelle === 'play-by-play' ? 'Play-by-Play' : null, r.datei, r.kopf?.spiel_nr ? `Spiel-Nr. ${r.kopf.spiel_nr}` : null].filter(Boolean).join(' · '))),
@@ -110,7 +110,7 @@ export function reportPanel(ctx) {
         r.quelle === 'play-by-play' ? `Im Play-by-Play steht der Gast links (linke Zahl im Stand = ${game.gast || 'Gast'})` : `Im Bericht ist Team A der Gast (${game.heim} = ${swap ? nameB : nameA})`),
       ...(r.actions ? boxTables(r, swap) : [teamTable(r.teams.A, `${nameA} (A)`), teamTable(r.teams.B, `${nameB} (B)`)]),
       r.actions ? highlightsCard(r, swap) : null,
-      r.actions ? actionsTable(r, nameA, nameB, swap) : null);
+      r.actions ? actionsTable(r, nameA, nameB, swap) : null].filter(Boolean));   // DOM-append schreibt sonst "null"
   }
 
   // ---------- Boxscore (aus dem Play-by-Play) ----------
