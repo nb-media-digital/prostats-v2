@@ -2,13 +2,14 @@
 // Videos werden NIE hochgeladen, gespeichert werden nur Name, Groesse und Ergebnisse.
 
 import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
+import { loadLib } from './core/cdn.js';
 
 export const remote = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
 
 let sbPromise = null;
 function sb() {
   if (!sbPromise) {
-    sbPromise = import('https://esm.sh/@supabase/supabase-js@2').then(({ createClient }) =>
+    sbPromise = loadLib('supabase').then(({ createClient }) =>
       createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, { auth: { persistSession: true, autoRefreshToken: true } }));
   }
   return sbPromise;
