@@ -1,8 +1,9 @@
 // Holt Woerter mit Position aus Seite 1 eines PDFs (im Browser, mit pdf.js).
 // Ausgabeformat wie `pdftotext -bbox`: y = Oberkante von oben gemessen, h = Hoehe.
 
-const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4/build/pdf.min.mjs';
-const WORKER = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4/build/pdf.worker.min.mjs';
+// Feste Version (ES-Modul, daher ohne Prüfsumme möglich – nur von diesem CDN erlaubt, siehe _headers)
+const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs';
+const WORKER = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs';
 
 let pdfjsPromise = null;
 function loadPdfjs() {

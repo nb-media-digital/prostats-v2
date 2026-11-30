@@ -3,13 +3,27 @@
 // (onnxruntime-web, WebAssembly) – kein Upload, keine Kosten. Wird nur fuer unsichere Stellen gefragt.
 // Quelle: https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx
 
+import { loadLib } from './cdn.js';
+
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
-const MODEL = 'https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/resolve/main/';
-const CACHE = 'ps2-models-v1';
+// Feste Modell-Version (Commit) + Prüfsummen: ein verändertes Modell wird nicht geladen
+const MODEL = 'https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/resolve/3fafbc3b5dcf93dd72add9f48368be8a3a2cd33b/';
+const HASH = {
+  'inference.yml': 'dWpAErUQwReQwGRJctbeqDYwoHKly86CTTfasU+fkUXcNFaDYfXo0PmYX9F2KdGO',
+  'inference.onnx': 'k7La6P9WckkTmG0b2/39aLsk77LNRYTHiGKjrLdHrKb57939c7zu5YdqLXYrolJo',
+};
+const CACHE = 'ps2-models-v2';
 
 let loading = null;
 
+async function sha384(buf) {
+  const d = await crypto.subtle.digest('SHA-384', buf);
+  let s = ''; for (const b of new Uint8Array(d)) s += String.fromCharCode(b);
+  return btoa(s);
+}
+
 async function cachedFetch(url, type) {
+  const name = url.slice(url.lastIndexOf('/') + 1);
   let cache = null;
   try { cache = await caches.open(CACHE); } catch { /* ohne Cache-API */ }
   let res = cache ? await cache.match(url) : null;
@@ -18,15 +32,12 @@ async function cachedFetch(url, type) {
     if (!res.ok) throw new Error(`Modell nicht ladbar (${res.status})`);
     if (cache) { try { await cache.put(url, res.clone()); } catch { /* voll */ } }
   }
-  return type === 'text' ? res.text() : res.arrayBuffer();
-}
-
-function loadScript(src) {
-  return new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('onnxruntime nicht ladbar'));
-    document.head.append(s);
-  });
+  const buf = await res.arrayBuffer();
+  if (HASH[name] && (await sha384(buf)) !== HASH[name]) {
+    try { await cache?.delete(url); } catch { /* egal */ }
+    throw new Error('Modell-Prüfsumme stimmt nicht – Datei wird nicht verwendet');
+  }
+  return type === 'text' ? new TextDecoder().decode(buf) : buf;
 }
 
 function parseDict(yml) {
@@ -47,7 +58,7 @@ function parseDict(yml) {
 export function loadPaddle() {
   if (!loading) {
     loading = (async () => {
-      if (!window.ort) await loadScript(`${ORT}ort.min.js`);
+      await loadLib('ort');
       window.ort.env.wasm.wasmPaths = ORT;
       window.ort.env.wasm.numThreads = Math.min(4, navigator.hardwareConcurrency || 2);
       const [yml, buf] = await Promise.all([cachedFetch(`${MODEL}inference.yml`, 'text'), cachedFetch(`${MODEL}inference.onnx`)]);
