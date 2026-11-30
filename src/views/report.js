@@ -1,6 +1,7 @@
 // Schritt 3: Wer hat gepunktet? Entweder DBB-Spielbericht (TeamSL-PDF) oder Play-by-Play aus der Spiel-App
 // (Bildschirmaufnahme der Liste, wird im Browser gelesen).
 import { h, clear, toast, fmtTime, download } from '../ui/dom.js';
+import { csvCell } from '../ui/dom.js';
 import { readPbpVideo } from './pbp-reader.js';
 import { smoothSamples } from '../core/timeline.js';
 import { scoreOpts } from '../core/gameopts.js';
@@ -226,7 +227,7 @@ export function reportPanel(ctx) {
     function exportCsv() {
       const ok = scenes.filter((x) => x.clip);
       if (!ok.length) return toast('Keine Szenen mit Videozeit.', 'err');
-      const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const esc = csvCell;
       const lines = ['start_sek;ende_sek;start;ende;viertel;spieluhr;team;nr;name;aktion;stand'];
       for (const x of ok) lines.push([x.clip.from.toFixed(1), x.clip.to.toFixed(1), fmtTime(x.clip.from), fmtTime(x.clip.to), x.a.period, x.a.clock, teamName(x.a.side, swap), x.a.nr ?? '', x.a.name, x.a.action, x.a.score].map(esc).join(';'));
       // Kapitelmarken (z. B. fuer YouTube) gleich mit

@@ -4,11 +4,12 @@
 //  Modus "video":  fertiges Video abspielen und Punkte/Fouls selbst antippen (mit Videozeit).
 // Alles wird mit Videozeit protokolliert -> Körbe, Highlights und Auswertung in der Spielansicht.
 import * as store from '../store.js';
-import { h, clear, toast, fmtTime, icon } from '../ui/dom.js';
+import { h, clear, toast, fmtTime, icon, csvCell } from '../ui/dom.js';
 import { LiveGame, DEFAULT_SETTINGS, STAT_KINDS, clockText, periodLabel, periodSeconds } from '../core/livestate.js';
 import { boxScore, fmtMin } from '../core/boxscore.js';
 import { drawBoard } from '../core/board-draw.js';
 import { fileCache } from '../core/files.js';
+import { loadLib } from '../core/cdn.js';
 
 const STYLES = [['klassisch', 'Klassisch'], ['standard', 'Standard'], ['spotlight', 'Spotlight']];
 const POSITIONS = [['tl', 'Oben links'], ['tc', 'Oben Mitte'], ['tr', 'Oben rechts'], ['bl', 'Unten links'], ['bc', 'Unten Mitte'], ['br', 'Unten rechts']];
@@ -354,13 +355,18 @@ export async function renderLive(root, id, mode = 'kamera') {
   }
   async function startRemote() {
     if (!store.remote) { toast('Fernbedienung braucht die Cloud (Supabase).', 'err'); return null; }
-    if (!lg.settings.remoteKey) { lg.settings.remoteKey = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join(''); save(); }
+    // Zufallscode (16 Zeichen, ~80 Bit): wer ihn nicht kennt, kann den Spielstand nicht steuern
+    if (!lg.settings.remoteKey || lg.settings.remoteKey.length < 16) { lg.settings.remoteKey = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join(''); save(); rc?.close(); rc = null; }
     if (rc) return rc;
     rc = await store.remoteChannel(game.id, lg.settings.remoteKey, ({ event, payload }) => {
       if (event === 'hello') { rcPeers++; rcBadge.hidden = false; sendState(); toast('Fernbedienung verbunden.', 'ok'); return; }
       if (event !== 'cmd' || !payload) return;
       const c = payload, side = c.side === 'away' ? 'away' : 'home', T = now();
-      if (c.a === 'pts') addPts(side, Math.max(1, Math.min(3, c.v | 0)), c.nr ?? null, false);
+      // Eingaben der Fernbedienung prüfen (nie ungeprüft übernehmen)
+      const nrOk = (n) => (Number.isInteger(n) && n >= 0 && n <= 99 ? n : null);
+      c.nr = nrOk(c.nr); c.v = Math.max(1, Math.min(3, Number(c.v) | 0)); c.d = Number(c.d) > 0 ? 1 : -1;
+      if (c.id !== undefined && (typeof c.id !== 'string' || c.id.length > 20)) return;
+      if (c.a === 'pts') addPts(side, c.v, c.nr, false);
       else if (c.a === 'assign') { lg.assign(c.id, c.nr); changed(); }
       else if (c.a === 'undo') undo(side);
       else if (c.a === 'foul') { if (c.nr !== undefined && c.nr !== null && c.d > 0) lg.playerFoul(side, c.nr, T); else lg.foul(side, c.d > 0 ? 1 : -1, T); changed(); }
@@ -388,8 +394,8 @@ export async function renderLive(root, id, mode = 'kamera') {
       h('p', { class: 'small dim' }, rcPeers ? `Verbunden (${rcPeers}×).` : 'Noch keine Fernbedienung verbunden.'),
       h('button', { class: 'btn ghost', onClick: () => { lg.settings.remoteKey = null; rc?.close(); rc = null; rcPeers = 0; rcBadge.hidden = true; save(); closeSheet(); toast('Fernbedienung getrennt, neuer Code beim nächsten Mal.', 'info'); } }, 'Trennen & neuen Code')));
     try {
-      if (!window.qrcode) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js'; sc.onload = res; sc.onerror = rej; document.head.append(sc); });
-      const qr = window.qrcode(0, 'M'); qr.addData(link); qr.make();
+      const qrcode = await loadLib('qrcode');
+      const qr = qrcode(0, 'M'); qr.addData(link); qr.make();
       qrBox.innerHTML = qr.createSvgTag({ cellSize: 5, margin: 3, scalable: true });
     } catch { qrBox.textContent = 'QR-Code nicht ladbar – Link kopieren und aufs zweite Handy schicken.'; }
   }
@@ -528,7 +534,7 @@ export async function renderLive(root, id, mode = 'kamera') {
     const name = { home: lg.settings.homeName, away: lg.settings.awayName };
     for (const e of lg.log) {
       lines.push([new Date(e.at).toLocaleTimeString('de-DE'), e.t !== null ? fmtTime(e.t) : '', { pts: 'Punkte', foul: 'Teamfoul', period: 'Viertel', clock: 'Uhr' }[e.type], e.side ? name[e.side] : '', e.value,
-        periodLabel(e.period, lg.settings), clockText(e.clock), e.home, e.away, e.foulsHome, e.foulsAway].join(';'));
+        periodLabel(e.period, lg.settings), clockText(e.clock), e.home, e.away, e.foulsHome, e.foulsAway].map(csvCell).join(';'));
     }
     const a = h('a', { href: URL.createObjectURL(new Blob([`﻿${lines.join('\n')}`], { type: 'text/csv' })), download: `protokoll_${(lg.settings.homeName || 'heim')}_${(lg.settings.awayName || 'gast')}.csv` });
     document.body.append(a); a.click(); a.remove();

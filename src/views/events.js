@@ -1,5 +1,6 @@
 // Schritt 4: Koerbe aus Video und Bericht zusammenfuehren, durchklicken, korrigieren, exportieren.
 import { h, clear, toast, fmtTime, download } from '../ui/dom.js';
+import { csvCell } from '../ui/dom.js';
 import { scoreChanges, smoothSamples } from '../core/timeline.js';
 import { correctionCard, exportTraining } from './correct.js';
 import { matchEvents, pointsByPlayer } from '../core/match.js';
@@ -175,7 +176,7 @@ export function eventsPanel(ctx) {
   function exportCsv() {
     const rows = exportRows();
     const cols = Object.keys(rows[0] || { team: '' });
-    const esc = (v) => (v === null || v === undefined ? '' : /[;"\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+    const esc = csvCell;
     download(`${fileBase()}.csv`, [cols.join(';'), ...rows.map((r) => cols.map((c) => esc(r[c])).join(';'))].join('\n'), 'text/csv;charset=utf-8');
   }
 

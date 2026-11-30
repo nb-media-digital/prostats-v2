@@ -41,7 +41,7 @@ export async function renderTeams(root, session) {
     }
     t.players.slice().sort((a, b) => a.nr - b.nr).forEach((p) => addRow(p));
     if (!t.players.length) for (let i = 0; i < 5; i++) addRow();
-    const paste = h('textarea', { rows: 3, placeholder: 'Schnell einfügen: je Zeile „Nummer Name“, z. B.\n7 Thomas Neft\n13 Niclas Bleichner' });
+    const paste = h('textarea', { rows: 3, placeholder: 'Schnell einfügen: je Zeile „Nummer Name“, z. B.\n7 Max Muster\n13 Tom Beispiel' });
     const form = h('form', { class: 'card stack', onSubmit: async (e) => {
       e.preventDefault();
       if (!name.value.trim()) return toast('Bitte einen Namen eintragen.', 'err');

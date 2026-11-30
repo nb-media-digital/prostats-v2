@@ -2,22 +2,9 @@
 // Ablauf: Aufnahme abspielen -> in jedem Bild die Karten finden -> beim Scrollen wiedererkennen (jede Karte einmal)
 // -> Text jeder neuen Karte mit Tesseract (Texterkennung, laeuft im Browser) lesen -> Spielverlauf bauen.
 import { segmentFrame, fingerprint, Stitcher, parseCard, buildPbp } from '../core/pbp.js';
+import { loadLib } from '../core/cdn.js';
 
-const TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
-let tessLoading = null;
-function loadTesseract() {
-  if (window.Tesseract) return Promise.resolve(window.Tesseract);
-  if (!tessLoading) {
-    tessLoading = new Promise((resolve, reject) => {
-      const s = document.createElement('script');
-      s.src = TESS_URL; s.async = true;
-      s.onload = () => (window.Tesseract ? resolve(window.Tesseract) : reject(new Error('Texterkennung nicht geladen')));
-      s.onerror = () => reject(new Error('Texterkennung (Tesseract) konnte nicht geladen werden – Internet?'));
-      document.head.append(s);
-    });
-  }
-  return tessLoading;
-}
+const loadTesseract = () => loadLib('tesseract');
 
 /**
  * file: Video-Datei (MP4/MOV). onProgress({ phase, done, total, cards, text }). preview: Element fuer die kleine Vorschau.
