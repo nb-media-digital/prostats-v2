@@ -7,5 +7,5 @@ const r = buildPbp(entries);
 console.log(`Aktionen ${r.actions.length}, Endstand ${r.endstand} (A ${r.teams.A.endstand}, B ${r.teams.B.endstand}), Hinweise ${r.probleme.length}`);
 console.log('Viertel A', JSON.stringify(r.teams.A.viertel), 'B', JSON.stringify(r.teams.B.viertel));
 const ok = r.actions.length === 231 && r.endstand === '83-55' && r.teams.A.endstand === 83 && r.teams.B.endstand === 55 && !r.probleme.length
-  && normAction('2Pkt getrofen') === '2Pkt getroffen' && parseCard(['Foul', '#10 Layth Hamoudh'], ['0113', '81-55']).sec === 73;
+  && normAction('2Pkt getrofen') === '2Pkt getroffen' && parseCard(['Foul', '#10 Kai Kern'], ['0113', '81-55']).sec === 73;
 if (!ok) process.exitCode = 1;
