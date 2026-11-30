@@ -91,3 +91,9 @@ Bibliotheken (supabase-js, pdf.js) werden zur Laufzeit von einem CDN geladen. De
 **Netz neu trainieren:** `cd training && python3 gen.py 60000 1 /tmp/d1.npz` (künstliche Tafel-Ziffern; mehrfach mit anderem Seed), dann `python3 train.py /tmp/d1.npz /tmp/d2.npz ../src/core/model.js`. Braucht nur numpy, OpenCV und scikit-learn.
 
 **Export-Format (Schnittstelle zu V1):** `prostats-v2/koerbe`, Version 1, mit einer Liste `koerbe`. Jeder Eintrag hat `team`, `videozeit_s`, `viertel`, `spieluhr`, `trikot`, `name`, `punkte`, `freiwurf_daneben`, `stand` und `status`.
+
+## Sicherheit
+
+Das Repo ist öffentlich. Es enthält keine Geheimnisse: Der Supabase-*publishable*-Schlüssel in `src/config.js`
+darf öffentlich sein, die Daten schützt Row Level Security (ohne Login kein Zugriff, jeder sieht nur seine
+eigenen Spiele). Details und Meldung von Lücken: [SECURITY.md](SECURITY.md).

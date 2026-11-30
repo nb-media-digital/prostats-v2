@@ -3,3 +3,18 @@ node_modules/
 __pycache__/
 *.mp4
 *.mov
+*.webm
+*.m4v
+*.MP4
+*.MOV
+# Geheimnisse und persönliche Daten nie ins (öffentliche) Repo
+.env
+.env.*
+*.pem
+*.key
+*.p12
+secrets.*
+service_role*
+# Exportierte Korrekturen enthalten Bilder aus echten Spielen
+prostats-training-*.json
+korrekturen*.json
