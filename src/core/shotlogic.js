@@ -27,7 +27,11 @@ export function pickBall(dets, last, t, rimW) {
     return best.score >= 0.3 ? best : null;   // ohne Vorgeschichte nur sichere Treffer der KI
   }
   const dt = t - last.t;
-  const px = last.x + (last.vx || 0) * dt, py = last.y + (last.vy || 0) * dt;
+  // Geschwindigkeit begrenzen (ein falscher Sprung in der Spur soll die Vorhersage nicht wegschleudern)
+  let vx = last.vx || 0, vy = last.vy || 0;
+  const vmax = rimW * 15, v = Math.hypot(vx, vy);
+  if (v > vmax) { vx *= vmax / v; vy *= vmax / v; }
+  const px = last.x + vx * dt, py = last.y + vy * dt;
   const maxJump = Math.max(rimW * 1.2, rimW * 9 * dt);   // Ball fliegt max. ~9 Ringbreiten pro Sekunde
   let best = null, bestCost = Infinity;
   for (const c of cands) {
@@ -36,7 +40,39 @@ export function pickBall(dets, last, t, rimW) {
     const cost = d / maxJump - c.score * 0.5;
     if (cost < bestCost) { bestCost = cost; best = c; }
   }
-  return best;
+  if (best) return best;
+  // Spur verloren (oder war falsch): ein klar erkannter Ball holt sie zurück
+  if (dt > 0.12) {
+    const strong = cands.filter((c) => c.score >= 0.6).sort((a, b) => b.score - a.score)[0];
+    if (strong) return strong;
+  }
+  return null;
+}
+
+/** Wurfbahn (x linear, y quadratisch in t) an Punkte anpassen und x an der Ebene y = cy (fallend) liefern. */
+export function ballisticCross(pts, cy) {
+  if (pts.length < 3) return null;
+  const t0 = pts[0].t, n = pts.length;
+  let st = 0, stt = 0, sx = 0, stx = 0;
+  for (const p of pts) { const t = p.t - t0; st += t; stt += t * t; sx += p.x; stx += t * p.x; }
+  const den = n * stt - st * st;
+  if (Math.abs(den) < 1e-9) return null;
+  const b = (n * stx - st * sx) / den, a = (sx - b * st) / n;
+  // y = c + d t + e t² (kleinste Quadrate, 3×3)
+  const S = [0, 0, 0, 0, 0], Y = [0, 0, 0];
+  for (const p of pts) { const t = p.t - t0; let tk = 1; for (let k = 0; k < 5; k++) { S[k] += tk; if (k < 3) Y[k] += tk * p.y; tk *= t; } }
+  const M = [[S[0], S[1], S[2]], [S[1], S[2], S[3]], [S[2], S[3], S[4]]];
+  const det3 = (m) => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+  const D = det3(M);
+  if (Math.abs(D) < 1e-12) return null;
+  const col = (i) => M.map((r, j) => r.map((v, k) => (k === i ? Y[j] : v)));
+  const c = det3(col(0)) / D, d = det3(col(1)) / D, e = det3(col(2)) / D;
+  if (e <= 0) return null;                       // muss nach unten gekrümmt fallen (y wächst nach unten)
+  const disc = d * d - 4 * e * (c - cy);
+  if (disc < 0) return null;
+  const tc = (-d + Math.sqrt(disc)) / (2 * e);   // spätere Lösung = fallend
+  if (tc < pts[n - 1].t - t0) return null;
+  return a + b * tc;
 }
 
 export const DEFAULTS = {
@@ -49,7 +85,9 @@ export const DEFAULTS = {
   lostMiss: 1.4,       // Ball so lange weg während eines Wurfs → Fehlwurf (unsicher)
   maxFlight: 4,        // länger als das in der Luft → abbrechen
   cooldown: 0.9,       // nach einer Entscheidung so lange nichts Neues starten
-  needRise: 1.5,       // Ball muss in diesen Sekunden vor dem Scharfschalten unterhalb der Ringebene gewesen sein (kommt aus den Händen)
+  needRise: 1.5,       // Ball muss in diesen Sekunden vor dem Scharfschalten unterhalb der Ringebene gewesen sein (kommt aus den Händen) …
+  minSpeed: 1.5,       // … oder mindestens so viele Ringbreiten pro Sekunde fliegen
+  armScore: 0.4,       // Mindest-Sicherheit der Ball-Erkennung, um einen Wurf zu starten
 };
 
 export class ShotTracker {
@@ -98,7 +136,12 @@ export class ShotTracker {
       if (!high) return null;
       // Kommt der Ball von unten (aus den Händen)? Sonst z. B. Ball, der nur oben im Bild liegt/rollt.
       const cameUp = this.trail.some((p) => t - p.t <= o.needRise && p.y > cy - 0.1 * w);
-      if (!cameUp) return null;
+      // oder: Ball fliegt (bewegt sich deutlich) – z. B. wenn nur der Ausschnitt um den Korb beobachtet wird
+      const l = this.last();
+      const recent = this.trail.filter((p) => t - p.t <= 0.3).length;
+      const moving = l && recent >= 3 && Math.hypot(l.vx, l.vy) > o.minSpeed * w;
+      if (!cameUp && !moving) return null;
+      if ((ball.score ?? 1) < o.armScore) return null;   // nur ein sicher erkannter Ball startet einen Wurf
       this.phase = 'armed'; this.armT = t; this.cross = null;
       return null;
     }
@@ -114,11 +157,18 @@ export class ShotTracker {
       const prev = n >= 2 ? this.trail[n - 2] : null;
       if (prev && prev.y < cy && ball.y >= cy) {
         // Kreuzung der Ringebene nach unten: x an der Stelle y = cy
-        const k = (cy - prev.y) / (ball.y - prev.y || 1e-6);
-        const xc = prev.x + (ball.x - prev.x) * k;
+        let xc, gap = ball.t - prev.t > 0.15;
+        if (!gap) {
+          const k = (cy - prev.y) / (ball.y - prev.y || 1e-6);
+          xc = prev.x + (ball.x - prev.x) * k;
+        } else {
+          // Lücke (Ball kurz nicht gesehen): Flugkurve der letzten Punkte über dem Ring weiterrechnen
+          xc = ballisticCross(this.trail.slice(0, -1).filter((p) => prev.t - p.t <= 0.6), cy);
+          if (xc === null) { const k = (cy - prev.y) / (ball.y - prev.y || 1e-6); xc = prev.x + (ball.x - prev.x) * k; }
+        }
         const dist = Math.abs(xc - cx) / w;
         this.phase = 'crossed';
-        this.cross = { t, x: xc, inside: dist <= o.inside, dist };
+        this.cross = { t, x: xc, inside: dist <= o.inside, dist, gap };
       }
       return null;
     }
@@ -131,13 +181,14 @@ export class ShotTracker {
         this.phase = 'armed'; this.cross = null;
         return null;
       }
-      if (c.inside && ball.y > cy + o.confirmBelow * w && Math.abs(ball.x - cx) < 1.1 * w) return this.decide(true, 'sicher', t);
-      if (!c.inside && t - c.t > o.settle) return this.decide(false, 'sicher', t);
+      if (c.inside && ball.y > cy + o.confirmBelow * w && Math.abs(ball.x - cx) < 1.1 * w) return this.decide(true, c.gap ? 'unsicher' : 'sicher', t);
+      if (c.inside && ball.y > cy + o.confirmBelow * w && Math.abs(ball.x - cx) >= 1.5 * w) return this.decide(false, 'unsicher', t);   // fällt weit neben dem Korb runter
+      if (!c.inside && t - c.t > o.settle) return this.decide(false, c.gap ? 'unsicher' : 'sicher', t);
       if (c.inside && t - c.t > o.settle) return this.decide(true, 'unsicher', t);
       return null;
     }
     // Ball nach dem Kreuzen weg (Netz verdeckt ihn oft)
-    if (t - c.t > o.settle) return this.decide(c.inside, c.inside ? (c.dist < 0.35 ? 'sicher' : 'unsicher') : 'sicher', t);
+    if (t - c.t > o.settle) return this.decide(c.inside, c.inside ? (c.dist < 0.35 && !c.gap ? 'sicher' : 'unsicher') : (c.gap ? 'unsicher' : 'sicher'), t);
     return null;
   }
 
