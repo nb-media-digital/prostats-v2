@@ -10,6 +10,7 @@ Neueste oben. Format: Datum – Version – was sich für Niclas ändert.
 - KI schlägt vor, du bestätigst: ✓/✗ von Hand, jeden Wurf umdrehen/löschen, unsichere Würfe markiert.
 - Auch mit fertigem Video vom Gerät (mit ▶ zum Wurf springen). Aufnahme mit eingebranntem Skelett, Ballbahn und Zähler.
 - Gespeichert in `games.calibration.wurf` (keine Datenbank-Änderung). CSV-Export.
+- Fehler behoben (ganze App): Beim Zurückkehren in den Tab meldet Supabase erneut „angemeldet“ – die App hat dann die Ansicht neu aufgebaut und damit z. B. eine laufende Aufnahme beim Live-Filmen abgebrochen. Jetzt nur noch Neuaufbau, wenn sich der Nutzer wirklich ändert (`src/main.js`).
 - CSP: Modelle von `storage.googleapis.com/mediapipe-models/` erlaubt (mit Prüfsumme).
 - Tests: `tests/shots.test.mjs` (künstliche Wurfbahnen: Treffer, kurz, lang, Ring raus, Brett rein, Airball, Aussetzer, Wurfform; Bewegung/Farbe, Wackel-Ausgleich).
 
