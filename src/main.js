@@ -7,6 +7,7 @@ import { renderGame } from './views/game.js';
 import { renderLive } from './views/live.js';
 import { renderTeams } from './views/teams.js';
 import { renderRemote } from './views/remote.js';
+import { renderShots } from './views/shots.js';
 
 const app = document.getElementById('app');
 let current = null;   // aktuelle Ansicht (mit destroy)
@@ -32,7 +33,9 @@ async function route() {
     else {
       const m = location.hash.match(/^#\/spiel\/([\w-]+)/);
       const l = location.hash.match(/^#\/(live|zaehlen)\/([\w-]+)/);
-      if (l) view = await renderLive(host, l[2], l[1] === 'zaehlen' ? 'video' : 'kamera');
+      const w = location.hash.match(/^#\/wurf\/([\w-]+)/);
+      if (w) view = await renderShots(host, w[1]);
+      else if (l) view = await renderLive(host, l[2], l[1] === 'zaehlen' ? 'video' : 'kamera');
       else if (location.hash.startsWith('#/teams')) view = await renderTeams(host, session);
       else view = m ? await renderGame(host, m[1], session) : await renderGames(host, session);
     }

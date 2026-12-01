@@ -61,7 +61,9 @@ export function progressOf(g) {
     report: Boolean(g.report),
     events: Array.isArray(g.events) ? g.events.length : 0,
     // Wie das Spiel erfasst wird: selbst live gefilmt, Video selbst mitgezaehlt oder automatisch (Tafel-Scan)
-    mode: g.calibration?.live ? (g.calibration.live.source === 'video' ? 'video' : 'kamera') : (g.progress?.mode || 'auto'),
+    mode: g.calibration?.wurf ? 'wurf' : g.calibration?.live ? (g.calibration.live.source === 'video' ? 'video' : 'kamera') : (g.progress?.mode || 'auto'),
+    // Wurftraining: Treffer/Würfe für die Liste
+    shots: g.calibration?.wurf ? { made: (g.calibration.wurf.shots || []).filter((s) => s.made).length, att: (g.calibration.wurf.shots || []).length } : null,
     live: g.calibration?.live?.state ? { home: g.calibration.live.state.home, away: g.calibration.live.state.away, period: g.calibration.live.state.period } : null,
   };
 }
