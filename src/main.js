@@ -12,6 +12,7 @@ import { renderShots } from './views/shots.js';
 const app = document.getElementById('app');
 let current = null;   // aktuelle Ansicht (mit destroy)
 let seq = 0;          // jede Navigation bekommt eine Nummer; ueberholte Aufrufe werden verworfen
+let authedAs;         // angemeldeter Nutzer beim letzten Aufbau (undefined = noch nie geprüft)
 
 async function route() {
   const my = ++seq;
@@ -27,6 +28,7 @@ async function route() {
     const r = location.hash.match(/^#\/fern\/([\w-]+)\/(\w+)/);
     if (r) { const v = await renderRemote(host, r[1], r[2]); if (my !== seq) { v?.destroy?.(); host.remove(); return; } current = v; return; }
     const session = await store.getSession();
+    authedAs = session?.user?.id || null;
     let view;
     if (my !== seq) return;
     if (!session) view = renderLogin(host);
@@ -53,5 +55,11 @@ async function route() {
 }
 
 window.addEventListener('hashchange', route);
-store.onAuthChange(() => route());
+// Nur neu aufbauen, wenn sich der Nutzer wirklich ändert (An-/Abmelden). Supabase meldet SIGNED_IN auch beim
+// Zurückkehren in den Tab – ein Neuaufbau würde sonst eine laufende Aufnahme oder ein Wurftraining abbrechen.
+store.onAuthChange((ev, session) => {
+  const id = session?.user?.id || null;
+  if (authedAs !== undefined && id === authedAs) return;
+  route();
+});
 route();

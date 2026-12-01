@@ -25,8 +25,9 @@ export async function getSession() {
 
 export async function onAuthChange(cb) {
   if (!remote) return;
-  (await sb()).auth.onAuthStateChange((event) => {
-    if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') cb(event);
+  (await sb()).auth.onAuthStateChange((event, session) => {
+    // Achtung: Supabase meldet SIGNED_IN auch beim Zurückkehren in den Tab – main.js prüft, ob sich der Nutzer wirklich geändert hat
+    if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') cb(event, session);
   });
 }
 
