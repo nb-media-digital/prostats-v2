@@ -1,11 +1,11 @@
 # Übergabe – Stand 2026-12-01
 
 ## Was zuletzt passiert ist
-- **Wurftraining mit KI** eingebaut (siehe CHANGELOG). Logik mit künstlichen Bahnen getestet; mit echten Würfen in der Halle **noch nicht** getestet → Niclas testet am Handy.
+- **Wurftraining mit KI** eingebaut (siehe CHANGELOG). Mit künstlichen Bahnen und zwei künstlichen Testvideos getestet (48/48); mit echten Würfen in der Halle **noch nicht** → Niclas testet am Handy. Simulation der Pipeline ohne Browser: Videoframes mit ffmpeg als RGBA einlesen, Ausschnitt 192×192, `estimateShift` + `findBallBlobs` + `pickBall` + `ShotTracker`.
 - Sicherheit für das öffentliche Repo erledigt (30.11.).
 
 ## Offen / nächste Schritte
-1. Wurftraining in der Halle testen: Trefferquote der Erkennung prüfen, ggf. `DEFAULTS` in `src/core/shotlogic.js` nachjustieren (Toleranz, Wartezeiten). Wenn EfficientDet den Ball schlecht findet: Einstellung „Genauere Ball-Erkennung“ (EfficientDet-Lite2) oder eigenes Basketball-Modell.
+1. Wurftraining in der Halle testen: Erkennung prüfen, ggf. `DEFAULTS` in `src/core/shotlogic.js` (Toleranz, Wartezeiten, `armScore`) oder `isBallColor` in `src/core/motionball.js` (Ballfarbe bei Hallenlicht) nachjustieren. Am besten ein echtes Wurfvideo von Niclas als Testdatei nehmen.
 2. Idee: Wurfposition aus dem Skelett (Füße, `form.spot`) auf ein Halbfeld abbilden → Wurfkarte.
 3. Idee: Seite „Spieler-Einfluss & beste Fünfer“ aus vorhandenen Boxscore-Daten.
 4. Neu scannen mit aktueller Version → Genauigkeit im Scan-Tab; Originalvideo-Ausschnitt + Korrekturen → Ziffern-Netz nachtrainieren.

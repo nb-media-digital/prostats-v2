@@ -3,14 +3,15 @@
 Neueste oben. Format: Datum – Version – was sich für Niclas ändert.
 
 ## 2026-12-01 – Wurftraining mit KI
-- Neuer Bereich **🏀 Wurftraining** (`#/wurf/<id>`, `src/views/shots.js`): Handy aufs Stativ, Ring einmal antippen, werfen. KI im Browser (MediaPipe) erkennt den Ball und zählt Treffer/Fehlwurf über die Ballbahn am Ring (`src/core/shotlogic.js`).
+- Neuer Bereich **🏀 Wurftraining** (`#/wurf/<id>`, `src/views/shots.js`): Handy aufs Stativ, Ring einmal antippen, werfen. Ball-Erkennung doppelt: KI im Browser (MediaPipe EfficientDet) **und** klassisch über Bewegung + Ballfarbe am Korb mit Wackel-Ausgleich (`src/core/motionball.js`). Treffer/Fehlwurf über die Ballbahn am Ring (`src/core/shotlogic.js`), über kurze Lücken mit berechneter Flugkurve.
+- Geprüft mit zwei künstlichen Testvideos (normal und hart: dunkel, Rauschen, verwischter Ball, wackelndes Stativ, Spieler unterm Korb), je 4 Ring-Einstellungen: 48/48 Würfe richtig. Das KI-Modell allein fand den gemalten Ball kaum – deshalb die zweite Erkennung.
 - Skelett (33 Körperpunkte) eingeblendet; pro Wurf Ellbogen beim Abwurf, tiefste Kniebeuge, Abwurfwinkel; Vergleich Treffer vs. Fehlwurf.
 - Positionen (Freiwurf, Dreier …) mit Quote je Position, Serien, letzte 10 Würfe, Ton/Vibration.
 - KI schlägt vor, du bestätigst: ✓/✗ von Hand, jeden Wurf umdrehen/löschen, unsichere Würfe markiert.
 - Auch mit fertigem Video vom Gerät (mit ▶ zum Wurf springen). Aufnahme mit eingebranntem Skelett, Ballbahn und Zähler.
 - Gespeichert in `games.calibration.wurf` (keine Datenbank-Änderung). CSV-Export.
 - CSP: Modelle von `storage.googleapis.com/mediapipe-models/` erlaubt (mit Prüfsumme).
-- Tests: `tests/shots.test.mjs` (künstliche Wurfbahnen: Treffer, kurz, lang, Ring raus, Brett rein, Airball, Aussetzer, Wurfform).
+- Tests: `tests/shots.test.mjs` (künstliche Wurfbahnen: Treffer, kurz, lang, Ring raus, Brett rein, Airball, Aussetzer, Wurfform; Bewegung/Farbe, Wackel-Ausgleich).
 
 ## 2026-11-30 – Sicherheit (Repo öffentlich)
 - CSP und Sicherheits-Header, Bibliotheken mit fester Version + SRI, Modell-Prüfsumme, Fernbedienungs-Code 16 Zeichen, CSV-Injection-Schutz, Testdaten anonymisiert, `SECURITY.md`.
