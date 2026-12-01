@@ -9,6 +9,7 @@ import { h, clear, toast, fmtTime, download, csvCell } from '../ui/dom.js';
 import { fileCache } from '../core/files.js';
 import { loadVision } from '../core/vision.js';
 import { ShotTracker, pickBall, summarize } from '../core/shotlogic.js';
+import { findBallBlobs, estimateShift } from '../core/motionball.js';
 
 export const ZONES = ['Frei', 'Korbleger', 'Freiwurf', 'Mitteldistanz', 'Ecke links', 'Ecke rechts', 'Dreier'];
 const DEFAULT_SETTINGS = { source: 'kamera', camera: 'environment', zone: 'Frei', genau: false, skelett: true, sound: true, toleranz: 0.55, rim: null, aufnahme: true };
@@ -155,7 +156,7 @@ export async function renderShots(root, id) {
     if (video.duration) { seek.value = String(Math.round((video.currentTime / video.duration) * 1000)); tLabel.textContent = `${fmtTime(video.currentTime)} / ${fmtTime(video.duration)}`; }
   }
   for (const ev of ['play', 'pause', 'timeupdate']) video.addEventListener(ev, updateVbar);
-  video.addEventListener('seeked', () => { tracker.reset(); tracker.trail.length = 0; tracker.poses.length = 0; });
+  video.addEventListener('seeked', () => { tracker.reset(); tracker.trail.length = 0; tracker.poses.length = 0; prevSmall = null; });
 
   // ---------- KI ----------
   let vision = null, visionState = 'aus', visionErr = '';
@@ -213,8 +214,11 @@ export async function renderShots(root, id) {
   function setHint(t) { hint.textContent = t; hint.hidden = !t; }
 
   // Bildausschnitte für die KI
-  const cropC = h('canvas'), fullC = h('canvas');
-  const cropX = cropC.getContext('2d', { willReadFrequently: false }), fullX = fullC.getContext('2d');
+  const cropC = h('canvas'), fullC = h('canvas'), smallC = h('canvas');
+  const cropX = cropC.getContext('2d'), fullX = fullC.getContext('2d'), smallX = smallC.getContext('2d', { willReadFrequently: true });
+  const SMALL = 192;
+  smallC.width = SMALL; smallC.height = SMALL;
+  let prevSmall = null, prevCropKey = '';
   let frameNo = 0, lastPose = null, lastDets = [], lastBall = null, fps = 0, fpsT = performance.now(), fpsN = 0, lastVT = -1;
 
   function detectFrame() {
@@ -222,7 +226,7 @@ export async function renderShots(root, id) {
     if (!vision || !vw || video.readyState < 2) return;
     if (isVideo() && video.paused) return;
     const t = isVideo() ? video.currentTime : performance.now() / 1000;
-    if (isVideo()) { if (t === lastVT) return; if (t < lastVT || t - lastVT > 1) { tracker.reset(); tracker.trail.length = 0; tracker.poses.length = 0; } lastVT = t; }
+    if (isVideo()) { if (t === lastVT) return; if (t < lastVT || t - lastVT > 1) { tracker.reset(); tracker.trail.length = 0; tracker.poses.length = 0; prevSmall = null; } lastVT = t; }
     frameNo++;
     const rim = rimPx();
     tracker.setRim(rim);
@@ -238,6 +242,22 @@ export async function renderShots(root, id) {
       cropX.drawImage(video, x0, y0, side, side, 0, 0, c, c);
       const k = side / c;
       dets = vision.ball(cropC).map((d) => ({ x: x0 + d.x * k, y: y0 + d.y * k, w: d.w * k, h: d.h * k, score: d.score }));
+      // Zusätzlich: Bewegung + Ballfarbe (findet auch kleine, verwischte Bälle, die die KI übersieht)
+      const key = `${x0},${y0},${side}`;
+      smallX.drawImage(cropC, 0, 0, SMALL, SMALL);
+      const px = smallX.getImageData(0, 0, SMALL, SMALL).data;
+      if (key === prevCropKey && prevSmall) {
+        const ks = side / SMALL, expR = (rim.w * 0.26) / ks;
+        const shift = estimateShift(px, prevSmall, SMALL, SMALL, 3);   // Stativ wackelt leicht → ausgleichen
+        let blobs = findBallBlobs(px, prevSmall, SMALL, SMALL, expR, { shift });
+        if (!blobs.length) blobs = findBallBlobs(px, prevSmall, SMALL, SMALL, expR, { needColor: false, shift }).filter((b) => b.score >= 0.6).map((b) => ({ ...b, score: b.score * 0.5 }));
+        for (const b of blobs) {
+          const m = { x: x0 + b.x * ks, y: y0 + b.y * ks, w: b.w * ks, h: b.h * ks, score: b.score };
+          const dup = dets.find((o) => Math.hypot(o.x + o.w / 2 - m.x - m.w / 2, o.y + o.h / 2 - m.y - m.h / 2) < Math.max(m.w, 10));
+          if (dup) dup.score = Math.max(dup.score, m.score); else dets.push(m);
+        }
+      }
+      prevSmall = px; prevCropKey = key;
     }
     // 2) Ganzes Bild (für Abwurf und Bahn außerhalb des Ausschnitts) jedes 3. Bild, ohne Korb jedes Bild
     const needFull = !rim || frameNo % 3 === 0 || (S.skelett && frameNo % 2 === 0);
