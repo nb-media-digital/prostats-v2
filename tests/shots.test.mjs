@@ -1,5 +1,6 @@
 // Wurf-Erkennung mit künstlichen Ballbahnen prüfen: node tests/shots.test.mjs
 import { ShotTracker, pickBall, angleAt, summarize, POSE } from '../src/core/shotlogic.js';
+import { findBallBlobs, isBallColor, estimateShift } from '../src/core/motionball.js';
 
 let fails = 0;
 const ok = (c, msg) => { if (!c) { fails++; console.error('FEHLER:', msg); } else console.log('ok –', msg); };
@@ -180,6 +181,47 @@ function run(pts, dur, { drop = 0, jitter = 0, tracker = new ShotTracker(RIM), p
   ok(pickBall([{ x: 0, y: 0, w: 20, h: 20, score: 0.25 }], null, 0, 60) === null, 'ohne Vorgeschichte nur sichere Erkennungen');
   const s = summarize([{ made: true, zone: 'Freiwurf' }, { made: true, zone: 'Freiwurf' }, { made: false, zone: 'Dreier' }, { made: true, zone: 'Dreier' }]);
   ok(s.att === 4 && s.made === 3 && s.pct === 75 && s.best === 2 && s.streak === 1 && s.zones.Freiwurf.made === 2, 'Zusammenfassung (Quote, Serie, Zonen)');
+}
+
+// 16) Klassische Ball-Erkennung (Bewegung + Farbe)
+{
+  const W = 192, H = 192;
+  const frame = (ball, block, floor = true) => {
+    const a = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const p = (y * W + x) * 4;
+      let c = y > 150 && floor ? [190, 130, 80] : [150, 150, 150];            // oranger Hallenboden (steht still)
+      if (block && x >= block.x && x < block.x + 14 && y >= block.y && y < block.y + 30) c = [60, 60, 70];   // Arm/Spieler (grau)
+      if (ball && (x - ball.x) ** 2 + (y - ball.y) ** 2 <= 36) c = [220, 110, 40];                         // Ball r=6
+      a[p] = c[0]; a[p + 1] = c[1]; a[p + 2] = c[2]; a[p + 3] = 255;
+    }
+    return a;
+  };
+  ok(isBallColor(220, 110, 40) && isBallColor(150, 80, 45) && !isBallColor(150, 150, 150) && !isBallColor(240, 240, 240), 'Ballfarbe orange/braun erkannt, grau/weiß nicht');
+  const prev = frame({ x: 60, y: 80 }, { x: 120, y: 60 });
+  const curr = frame({ x: 70, y: 70 }, { x: 128, y: 64 });
+  const b = findBallBlobs(curr, prev, W, H, 6);
+  ok(b.length >= 1 && Math.abs(b[0].x + b[0].w / 2 - 70) < 4 && Math.abs(b[0].y + b[0].h / 2 - 70) < 4, `bewegter Ball gefunden (${b.length ? Math.round(b[0].x + b[0].w / 2) + '/' + Math.round(b[0].y + b[0].h / 2) : 'nichts'})`);
+  ok(!b.some((x) => Math.abs(x.x + x.w / 2 - 128) < 10), 'bewegter grauer Arm wird nicht als Ball genommen');
+  ok(findBallBlobs(frame(null, null), frame(null, null), W, H, 6).length === 0, 'stillstehender oranger Boden = kein Ball');
+  ok(findBallBlobs(curr, null, W, H, 6).length === 0, 'ohne Vorbild nichts');
+  // Stativ wackelt: ganzes Bild 2 px verschoben, oranger Ring steht still im Bild → darf kein Ball sein
+  const scene = (ox, oy, ball) => {
+    const a = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const p = (y * W + x) * 4, X = x - ox, Y = y - oy;
+      let c = [120 + ((X * 7 + Y * 13) % 40), 120, 120];                                     // Wand mit Muster
+      if (Math.abs(Y - 100) <= 3 && X > 80 && X < 120) c = [170, 65, 15];                     // oranger Ring
+      if (ball && (x - ball.x) ** 2 + (y - ball.y) ** 2 <= 36) c = [220, 110, 40];
+      a[p] = c[0]; a[p + 1] = c[1]; a[p + 2] = c[2]; a[p + 3] = 255;
+    }
+    return a;
+  };
+  const p0 = scene(0, 0, { x: 40, y: 40 }), p1 = scene(2, 1, { x: 50, y: 48 });
+  const sh = estimateShift(p1, p0, W, H, 3);
+  ok(sh.dx === -2 && sh.dy === -1, `Verwackeln erkannt (dx ${sh.dx}, dy ${sh.dy})`);
+  const bb = findBallBlobs(p1, p0, W, H, 6, { shift: sh });
+  ok(bb.length >= 1 && Math.abs(bb[0].x + bb[0].w / 2 - 50) < 4 && !bb.some((x) => Math.abs(x.y + x.h / 2 - 101) < 5), 'mit Ausgleich: Ball ja, wackelnder Ring nein');
 }
 
 console.log(fails ? `\n${fails} Fehler` : '\nAlle Wurf-Tests bestanden.');
