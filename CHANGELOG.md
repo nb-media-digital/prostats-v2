@@ -2,6 +2,17 @@
 
 Neueste oben. Format: Datum – Version – was sich für Niclas ändert.
 
+## 2026-12-04 – Übersichtlichere Struktur
+- Zwei getrennte Bereiche **Team** und **Einzelspieler** mit Navigation (Handy unten, PC oben): Start · Team · Einzelspieler · Hilfe.
+- **Start** (`home.js`): Einführung beim ersten Besuch (später über Hilfe wieder einblendbar), beide Bereiche mit Kennzahlen, zuletzt bearbeitet, „Wo liegt was?“.
+- **Team** (`#/team`): neue Spiele mit „Du brauchst …“, Mannschaften, alle Spiele **gruppiert nach Mannschaft** mit Suche und Filter.
+- **Einzelspieler** (`#/einzel`, `einzel.js`): Wurftraining, alle **Spieler** mit Quote und Mini-Verlauf; **Spielerprofil** (`#/spieler/<name>`) mit Quote gesamt, Entwicklung je Training, Positionen, Wurfform, allen Trainings.
+- **Hilfe** (`#/hilfe`, `help.js`): Wege, wo die Daten liegen, Tipps, häufige Fragen.
+- Zurück aus einem Spiel → Team, aus einem Training → Spielerprofil. `store.areaOf`, `store.db.getMany`.
+
+## 2026-12-02 – README ausführlich
+- README neu: alle Bereiche mit Reifegrad und Testständen, Eingangsmaterial (was wofür kam und wo es umgesetzt ist), Vision und Roadmap (kurz/mittel/lang), offene Entscheidungen, Datenmodell, Bibliotheken/Modelle, Anleitung „So fügt man etwas hinzu“, alle Tests mit Befehlen, Grenzen.
+
 ## 2026-12-01 – Wurftraining mit KI
 - Neuer Bereich **🏀 Wurftraining** (`#/wurf/<id>`, `src/views/shots.js`): Handy aufs Stativ, Ring einmal antippen, werfen. Ball-Erkennung doppelt: KI im Browser (MediaPipe EfficientDet) **und** klassisch über Bewegung + Ballfarbe am Korb mit Wackel-Ausgleich (`src/core/motionball.js`). Treffer/Fehlwurf über die Ballbahn am Ring (`src/core/shotlogic.js`), über kurze Lücken mit berechneter Flugkurve.
 - Geprüft mit zwei künstlichen Testvideos (normal und hart: dunkel, Rauschen, verwischter Ball, wackelndes Stativ, Spieler unterm Korb), je 4 Ring-Einstellungen: 48/48 Würfe richtig. Das KI-Modell allein fand den gemalten Ball kaum – deshalb die zweite Erkennung.

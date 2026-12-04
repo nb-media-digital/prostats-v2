@@ -1,99 +1,399 @@
-# ProStats V2 – Version 1
+# ProStats V2 – Basketball-Analyse im Browser
 
-Spielvideo rein, Anzeigetafel auslesen, mit dem TeamSL-Spielbericht abgleichen. Am Ende steht für jeden Korb **wann** (Videozeit, ein Klick spielt die Szene ab) und **wer** (aus dem Bericht).
+**Live:** https://prostats-v2.pages.dev · Web-App ohne Installation, fürs Handy gebaut, läuft auch am PC.
 
-- **Videos bleiben auf deinem Rechner.** Auch 4K-Dateien mit mehreren GB werden direkt im Browser abgespielt und ausgelesen. Es wird nichts hochgeladen.
-- **Keine KI-Kosten.** Die Tafel wird mit klassischer Bildverarbeitung gelesen (7-Segment-Ziffern), der Bericht mit einem eigenen PDF-Parser. Du brauchst keinen API-Key.
-- **Login und Speichern über Supabase.** Gespeichert werden nur Spieldaten (ein paar KB pro Spiel).
+ProStats V2 macht aus Spiel- und Trainingsvideos Statistiken – ohne Stat-Crew und ohne teure Analyse-Dienste.
+Die Grundidee für Amateurvereine: **Der Trainer wertet in 20 Minuten statt in 2 Stunden aus. Die App schlägt vor, der Trainer bestätigt.**
 
-## So funktioniert ein Spiel
+Drei Grundsätze gelten für jede Funktion:
 
-1. **Neues Spiel** anlegen (Heim, Gast, Datum, Halle).
-2. **Video** reinziehen.
-3. **Tafel**: Spule zu einer Stelle, an der die Anzeigetafel gut zu sehen ist. Ziehe je einen Rahmen um die Punkte Heim, die Punkte Gast und optional um Spieluhr und Viertel (gern mit etwas Rand). Wie viele Ziffern leuchten, Helligkeit, Farbe und Neigung erkennt die App selbst: Sie probiert 64 Einstellungen durch und nimmt die sicherste. Dann **20 Stellen prüfen** drücken: Die App liest die Tafel quer durchs Video und übernimmt die zuverlässigste Einstellung. Liest sie irgendwo falsch, dorthin springen, bei „Richtig ist“ den echten Wert eintragen und **Merken**. So lernt sie die Ziffern dieser Tafel. Speichere alles als **Hallen-Vorlage**, dann ist es beim nächsten Spiel in derselben Halle schon da.
-4. **Scan**: auf „Start“ drücken. Die App liest die Tafel ein- bis zweimal pro Sekunde. Ein 2-Stunden-Video dauert je nach Rechner etwa 10–30 Minuten. Du kannst pausieren und später weitermachen.
-5. **Spielbericht**: das TeamSL-PDF hochladen. Das ist optional, ohne Bericht fehlen nur die Namen.
-6. **Körbe**: auf „Abgleichen“ drücken. Gelb markierte Einträge kurz prüfen und als JSON oder CSV exportieren.
+- **Videos bleiben auf dem Gerät.** Auch 4K-Dateien mit mehreren GB werden direkt im Browser abgespielt und ausgewertet. Hochgeladen werden nur Spieldaten (ein paar KB pro Spiel). Wichtig bei Videos von Jugendspielern.
+- **Keine KI-Kosten, keine API-Schlüssel.** Alle Erkennung läuft im Browser: eigene Bildverarbeitung, ein eigenes kleines neuronales Netz und frei verfügbare Modelle (PaddleOCR, MediaPipe).
+- **Deutsch, DBB-Alltag, Handy zuerst.** TeamSL-Spielbericht, Play-by-Play aus der Spiel-App, Halle mit Handy auf dem Stativ.
 
-## Starten ohne Installation (lokaler Modus)
+---
 
-Solange in `src/config.js` nichts eingetragen ist, läuft die App **lokal** ohne Login und speichert im Browser.
+## Inhalt
+
+1. [Was die App heute kann – mit Reifegrad](#1-was-die-app-heute-kann--mit-reifegrad)
+2. [Die Bereiche im Detail](#2-die-bereiche-im-detail)
+3. [Eingangsmaterial: Was in die Entwicklung eingeflossen ist](#3-eingangsmaterial-was-in-die-entwicklung-eingeflossen-ist)
+4. [Ziele und Roadmap](#4-ziele-und-roadmap)
+5. [Offene Entscheidungen](#5-offene-entscheidungen)
+6. [Technik und Aufbau](#6-technik-und-aufbau)
+7. [Erweitern: So fügt man etwas hinzu](#7-erweitern-so-fügt-man-etwas-hinzu)
+8. [Tests](#8-tests)
+9. [Starten, verbinden, online stellen](#9-starten-verbinden-online-stellen)
+10. [Grenzen und bekannte Probleme](#10-grenzen-und-bekannte-probleme)
+11. [Sicherheit](#11-sicherheit)
+
+---
+
+## 1. Was die App heute kann – mit Reifegrad
+
+**Legende:** ✅ fertig und mit echten Daten geprüft · 🟡 fertig, aber nur mit künstlichen Daten oder kurz im Browser geprüft – braucht einen Praxistest · 🧪 Grundgerüst / experimentell · ⏳ geplant
+
+| Bereich | Was es macht | Reifegrad | Woran geprüft |
+|---|---|---|---|
+| **Anzeigetafel auslesen** (automatisch) | Liest Punkte, Spieluhr, Viertel und Teamfouls aus dem Spielvideo, macht daraus einen sauberen Spielverlauf | ✅ | Echter Hallen-Clip (175 s): Heim 100 %, Gast 98–100 %, Uhr ~99 % sekundengenau, alle Körbe gefunden. Ganzes simuliertes Spiel: Punkte 99,8 % / 97 %, keine falschen Rücksprünge |
+| Ziffern-Netz | Eigenes kleines neuronales Netz für LED-Ziffern, lernt Korrekturen der eigenen Tafel | ✅ | Validierung 98,3 %; 297/300 künstliche Ziffern |
+| PaddleOCR-Zweitmeinung | Großes fertiges Texterkennungs-Modell für unsichere Stellen | ✅ | Im Browser unter den Sicherheitsregeln geprüft |
+| Kamera-Ausgleich (Tafel) | Findet die Tafel wieder, wenn das Stativ verrutscht | ✅ | Test mit verschobenen Bildern |
+| **TeamSL-Spielbericht** (PDF) | Liest den FIBA-Bogen: Spieler, Punkte, Fouls, alle Körbe in Reihenfolge | ✅ | Echter Bericht, identisch mit dem Python-Original |
+| **Play-by-Play aus der Spiel-App** | Liest eine Bildschirmaufnahme der Play-by-Play-Liste per Texterkennung | ✅ | Echte Aufnahme: 231 Aktionen, Endstand stimmt |
+| **Körbe abgleichen** | Verknüpft „wann“ (Video) mit „wer“ (Bericht), Export JSON/CSV | ✅ | 51/51 Körbe richtig, max. 1,9 s daneben |
+| **Boxscore** | Minuten, Plus/Minus, Punkte, Würfe, Fouls je Spieler | ✅ | Echte Play-by-Play-Daten |
+| **Highlights** | Szenen anspringen und als Clip-Folge abspielen | ✅ | Im Browser |
+| **Live filmen & mitzählen** | Spiel mit dem Handy filmen, Punkte per Knopf, Spielstand wird eingeblendet und ins Video eingebrannt | 🟡 | Logik-Tests, im Browser getestet; erste echte Nutzung steht aus |
+| **Video anschauen & eintragen** | Fertiges Video abspielen und Aktionen mit Videozeit antippen | 🟡 | Logik-Tests, im Browser |
+| **Mannschaften & Kader** | Teams mit Farbe und Spielern (Nummer + Name), Spieler nach jedem Korb antippen, erweiterte Statistik | 🟡 | Logik-Tests, im Browser |
+| **Fernbedienung** | Zweites Handy steuert den Spielstand (QR-Code, ohne Login) | 🟡 | Im Browser mit zwei Fenstern |
+| **Wurftraining mit KI** | Handy aufs Stativ: Ball-Erkennung zählt Treffer/Fehlwurf, Skelett misst die Wurfform | 🟡 | Unit-Tests, zwei künstliche Testvideos: 48/48 Würfe richtig, im Browser 6/6. **In der Halle noch nicht getestet** |
+| Login & Cloud-Speicher | Supabase, jeder sieht nur seine eigenen Spiele | ✅ | Zugriff von außen geprüft |
+| Spieler-/Objekt-Tracking | Spieler im Video verfolgen | ⏳ | Entscheidung offen, siehe [5.](#5-offene-entscheidungen) |
+| Wurfkarte (Shot Chart) im Wurftraining | Wurfposition auf dem Halbfeld | ⏳ | Standort der Füße wird schon gespeichert |
+| **Struktur Start / Team / Einzelspieler** | Zwei getrennte Bereiche, Navigation, Spiele nach Mannschaft, Trainings nach Spieler, Spielerprofil, Hilfe, Einführung | 🟡 | Im Browser (Handy- und PC-Größe) mit Beispieldaten |
+| Dashboard-Design | Neue Übersicht + Spielerseite nach Design-Vorlage | ⏳ | Vorlage liegt als Design-Entwurf vor; das Spielerprofil ist ein erster Schritt |
+
+---
+
+## 2. Die Bereiche im Detail
+
+### Aufbau der App (für neue Nutzer)
+
+Die App hat **zwei getrennte Bereiche** und eine Navigation (am Handy unten, am PC oben): **Start · Team · Einzelspieler · Hilfe**.
+
+| Seite | Adresse | Was dort ist |
+|---|---|---|
+| 🏠 **Start** | `#/` | Einführung beim ersten Besuch, die zwei Bereiche mit Kennzahlen, zuletzt bearbeitet, „Wo liegt was?“ |
+| 👥 **Team** | `#/team` | Neues Spiel (3 Wege, je mit „Du brauchst …“), Mannschaften, **alle Spiele gruppiert nach Mannschaft** mit Suche und Filter |
+| 👥 Mannschaften | `#/teams` | Mannschaften mit Farbe und Kader |
+| 👤 **Einzelspieler** | `#/einzel` | Neues Training (Wurftraining), **alle Spieler** mit Quote und Mini-Verlauf, letzte Trainings |
+| 👤 Spielerprofil | `#/spieler/<name>` | Quote gesamt, Entwicklung je Training, Quote je Position, Wurfform Treffer vs. Fehlwurf, alle Trainings, „Neues Training für …“ |
+| ❓ **Hilfe** | `#/hilfe` | Alle Wege mit „Du brauchst / Ergebnis“, wo die Daten liegen, Tipps, häufige Fragen |
+
+**Ordnung der gespeicherten Daten:** Team-Spiele stehen unter Team, gruppiert nach der eigenen Mannschaft (die Seite, die unter „Mannschaften“ angelegt ist, sonst Heim). Trainings stehen unter Einzelspieler, gruppiert nach Spieler (Name ohne Unterschied bei Groß-/Kleinschreibung). Technisch liegt beides in derselben Tabelle `games`; der Bereich ergibt sich aus dem Modus (`store.areaOf`).
+
+Aus einem Spiel geht „Zurück“ in den Team-Bereich, aus einem Wurftraining ins Spielerprofil.
+
+### 2.1 🤖 Video automatisch auswerten (`#/spiel/<id>`, am besten am PC) – Bereich Team
+
+Für ein fertiges Spielvideo, in dem die Anzeigetafel zu sehen ist. Vier Schritte, rechts als Reiter:
+
+1. **Anzeigetafel** – Rahmen um Punkte Heim/Gast, Uhr und Viertel ziehen oder „Ganze Tafel markieren“ (die App findet die Felder selbst, weil sich Ziffern im Lauf des Spiels ändern, Beschriftungen nicht). Die App probiert 64 Einstellungen und sucht die festen Ziffernplätze. **„20 Stellen prüfen“** liest quer durchs Video; Fehler an Ort und Stelle korrigieren und **Merken** – so lernt die Erkennung diese Tafel. Als **Hallen-Vorlage** speichern, dann ist alles beim nächsten Spiel in derselben Halle schon da.
+2. **Scan** – Video läuft mit bis zu 16-facher Geschwindigkeit, auf Wunsch in bis zu 4 Spuren gleichzeitig (64×), die Tafel wird ein- bis zweimal pro Sekunde gelesen (2 h Video ≈ 10–30 min). Pausieren und weitermachen geht. Kamera-Ausgleich, falls das Stativ verrutscht. Unsichere Stellen fragt die App zusätzlich bei PaddleOCR nach. Der **Verlauf** (Viterbi-Suche) glaubt nie einem Einzelbild: Punkte steigen nur in Schritten von 1–3, die Uhr läuft runter, steht oder zählt hoch (Pause/Auszeit), letzte Minute als „55.2“. Mit Play-by-Play misst der Scan seine **Genauigkeit**.
+3. **Spielbericht** – TeamSL-PDF hochladen *oder* eine Bildschirmaufnahme der Play-by-Play-Liste aus der Spiel-App (wird im Browser mit Tesseract gelesen). Optional – ohne Bericht fehlen nur die Namen.
+4. **Körbe** – „Abgleichen“: Jeder Korb bekommt Videozeit (ein Klick spielt die Szene) und Spieler. Gelbe Einträge prüfen. **Boxscore**, **Highlights** (Filter, Clip-Folge), Export JSON/CSV. „Hier stimmt der Stand nicht“ nagelt den Verlauf fest, bringt der Erkennung die Ziffern bei und sammelt das Bild als Trainingsbeispiel (exportierbar).
+
+### 2.2 🎥 Live filmen & mitzählen (`#/live/<id>`, Handy) – Bereich Team
+
+Nachbau einer Mitzähl-App im Stil von ScoreCastPro. Vollbild-Kamera, Spielstand-Tafel oben links, rechts Heim/Gast ↶ +1 +2 +3, links die Spieluhr, unten die Aufnahme. Querformat: Heim links, Gast rechts.
+
+- **Einblendung** in 3 Vorlagen, wird auf Wunsch direkt ins Video eingebrannt (MP4/WebM, danach in Fotos/Dateien sichern).
+- **Einstellungen:** Spielregeln (Viertellänge, Fouls), Mannschaften + Farben, Kader je Spiel, „Nach Punkten Spieler fragen“ (10 s Zeit zum Antippen), Fernbedienung, Protokoll als CSV.
+- **📊 Statistik:** 2er/3er/Freiwurf getroffen/daneben, Rebounds offensiv/defensiv, Assist, Steal, Ballverlust, Block, Foul; **Wechsel** → Minuten und Plus/Minus; Boxscore live.
+- Alles mit Videozeit protokolliert → Körbe, Highlights und Auswertung in der Spielansicht.
+
+### 2.3 ✋ Video anschauen & selbst eintragen (`#/zaehlen/<id>`) – Bereich Team
+
+Wie 2.2, nur mit einem fertigen Video vom Gerät statt der Kamera. Spulen, Tempo, jede Aktion bekommt die Videozeit.
+
+### 2.4 🏀 Wurftraining mit KI (`#/wurf/<id>`, Handy) – Bereich Einzelspieler
+
+Handy aufs Stativ (Korb und Werfer im Bild), einmal auf den Ring tippen (Breite per Regler), werfen. Kamera oder Video vom Gerät.
+
+- **Ball-Erkennung doppelt:** MediaPipe EfficientDet (KI, Klasse „sports ball“) *und* klassisch über Bewegung + Ballfarbe im Ausschnitt um den Korb, mit Ausgleich für ein leicht wackelndes Stativ. Das KI-Modell allein fand im Test den Ball kaum – die zweite Erkennung trägt.
+- **Treffer oder Fehlwurf** entscheidet die Stelle, an der der Ball die Ringebene fallend kreuzt. Abpraller von Ring/Brett werden abgewartet; bei kurzen Lücken wird die Flugkurve weitergerechnet (dann als „unsicher“ markiert).
+- **Skelett** (33 Körperpunkte, MediaPipe Pose) wird eingeblendet. Je Wurf: Ellbogen beim Abwurf, tiefste Kniebeuge, Abwurfwinkel, Standort der Füße. Die Auswertung stellt **Treffer und Fehlwürfe gegenüber** – der Unterschied zeigt den Fehler.
+- Quote, beste Serie, letzte 10 Würfe, **Positionen** (Frei, Korbleger, Freiwurf, Mitteldistanz, Ecken, Dreier) mit Quote je Position, Ton/Vibration.
+- **Die KI schlägt vor, du bestätigst:** ✓/✗ von Hand, Rückgängig, jeden Wurf umdrehen oder löschen, ▶ springt im Video zum Wurf.
+- Aufnahme mit eingebranntem Skelett, Ballbahn und Zähler. CSV-Export.
+
+### 2.5 👥 Mannschaften (`#/teams`) und 📱 Fernbedienung (`#/fern/<id>/<code>`)
+
+- Mannschaften mit Name, Farbe und Kader. Werden beim Mitzählen und im Wurftraining (Spielerliste) angeboten.
+- Fernbedienung: Im Mitzähl-Modus einen QR-Code zeigen, zweites Handy scannt, steuert den Spielstand. Läuft über einen geheimen 16-stelligen Code (Supabase Realtime), ohne Login auf dem zweiten Handy.
+
+---
+
+## 3. Eingangsmaterial: Was in die Entwicklung eingeflossen ist
+
+Was als Vorlage, Testmaterial oder Idee kam – und wo es gelandet ist. Videos und Originaldateien liegen **nicht** im Repo.
+
+| Datum | Material | Wofür | Umgesetzt in |
+|---|---|---|---|
+| 25.11. | Spielvideo aus der Halle mit Anzeigetafel + **TeamSL-Spielbericht (PDF)** | Grundidee: Tafel auslesen und mit dem DBB-Bericht verknüpfen, „wann“ + „wer“ für jeden Korb | Version 1: Scan, Bericht, Körbe |
+| 25.11. | Skript `spielbericht.py` (eigener Skill „spielbericht-teamsl“) | Bericht-Parser | `src/core/report-parse.js` (Port, gleiches Ergebnis) |
+| 26.11. | Bildschirmaufnahme eines Spielvideos (1. Viertel, 175 s, Tafel gezoomt) | Echte Trainingsbilder für das Ziffern-Netz | `training/echt/`, `src/core/model.js` |
+| 26.11. | Bildschirmaufnahme der **Play-by-Play-Liste** aus der Spiel-App | „Wer“ ohne PDF | `src/core/pbp.js`, `src/views/pbp-reader.js` |
+| 26.11. | Rückmeldung zur Erkennung: Punkte dürfen nie zurückgehen (nur +1/+2/+3), 24-s-Uhr weg, Teamfouls zeigen, fertige Modelle nutzen statt alles selbst zu erfinden; Minuten, Plus/Minus, volle Statistik; Highlights aus Play-by-Play + Tafel + Video | Genauigkeit und Auswertung | Verlauf mit Regeln, PaddleOCR, Boxscore, Highlights |
+| 26.11. | **Bildschirmaufnahme der App ScoreCastPro** + zweites Video, Wunsch nach 1:1-Nachbau, besseres Menü, Mannschaften, Löschen, Statistiken | Selbst mitzählen | Startseite mit Wegen, `src/views/live.js`, `src/core/livestate.js`, `board-draw.js` |
+| 26.11. | Instagram-Reel zu NVIDIAs Tracking-Modell (LocateAnything) | Spieler/Objekte im Video verfolgen | Geprüft, Entscheidung offen (siehe [5.](#5-offene-entscheidungen)) |
+| 27.11. | Wunschliste: Mannschaften mit Kader + Spieler antippen + erweiterte Statistik, Fernbedienung per zweitem Handy, neu scannen und echte Genauigkeit messen, Netz mit Original-Clip + Korrekturen nachtrainieren, Kamera-Ausgleich | Ausbau | Alles umgesetzt **außer** Nachtrainieren mit eigenem Clip (wartet auf Material) |
+| 30.11. | „Repo ist jetzt öffentlich – mach es sicher“ | Sicherheit | CSP, Prüfsummen, GitHub-Schutz, anonymisierte Testdaten, `SECURITY.md` |
+| 30.11. | Älterer Chatverlauf zur Idee **„CourtVision“** (KI-Basketball-Analyse, Marktbewertung, MVP 0.1 vom Juli in Next.js) | Einordnung und Strategie | Ergebnis: ProStats V2 deckt die damalige Roadmap (Upload, Marker, Clips, Score-Verlauf, Tafel-OCR, Spielerbezug, gehostet) ab; offen sind Wurferkennung im Spiel und Tracking. Ideen in [4.](#4-ziele-und-roadmap) übernommen |
+| 01.12. | Instagram-Reel „Premier-League-Projekte mit KI“ (Ergebnis-Vorhersage, Spielerwert, KI-Scout) | Ideen | Übertragen: „Spieler-Einfluss & beste Fünfer“ (Roadmap) |
+| 01.12. | Instagram-Reel zu Hand-Tracking mit MediaPipe | „So etwas als Wurftracker“ | Wurftraining mit KI |
+| – | Design-Entwurf **„ProStats Dashboard“** (Übersicht + Spielerseite, dunkles Design) | Neues Aussehen der Auswertung | Noch nicht eingebaut (Roadmap) |
+
+Verwandte eigene Apps: **ProStats V1** (Base44, rein händisches Tracking mit Wurfkarte, PDF/Excel-Export) und der **SoloHoops Tracker** (Einzelspieler). V2 ist eine eigene App; zu V1 gibt es eine Export-Schnittstelle (siehe [6.5](#65-export-formate-schnittstelle-zu-v1)).
+
+---
+
+## 4. Ziele und Roadmap
+
+### Vision
+
+ProStats wird zur Basketball-Analyse-App für Amateurvereine: Video rein, Statistik und die richtigen Clips raus. Zuerst für die eigene Mannschaft, später eventuell auch für andere Vereine. Stärken gegenüber den großen US-Anbietern (z. B. SportsVisio, Hudl): **kostenlos bzw. sehr günstig** (Ziel war unter 1 € pro Spiel – erreicht sind 0 €), **Datenschutz** (Videos bleiben lokal), **deutsch und DBB-nah**, und **halbautomatisch als Prinzip** statt perfekter Vollautomatik.
+
+### Als Nächstes (kurzfristig)
+
+1. **Wurftraining in der Halle testen** – am besten ein 20-sekündiges Wurfvideo vom Stativ als Testdatei. Danach Toleranzen und Ballfarbe für echtes Hallenlicht einstellen.
+2. **Ein echtes Spiel komplett auswerten** (Scan + Bericht + Körbe) und die Zeit messen. Die eigentliche Frage: Werden die Clips im Training wirklich benutzt?
+3. **Neu scannen mit der aktuellen Version** und die Genauigkeit gegen Play-by-Play ablesen.
+4. **Ziffern-Netz nachtrainieren** mit einem Ausschnitt aus dem Original-Spielvideo und den gesammelten Korrekturen (Export „Trainingsdaten“).
+5. Optional: Tabelle `teams` anlegen (`supabase/teams.sql`), bisher liegen Mannschaften als Ersatz in `hall_presets`.
+
+### Danach (mittelfristig)
+
+- **Wurfkarte im Wurftraining:** Standort der Füße (schon gespeichert) über eine einmalige Feld-Kalibrierung auf ein Halbfeld abbilden; Quote nach Zonen.
+- **Spieler-Einfluss & beste Fünfer:** aus vorhandenen Boxscores Plus/Minus, Effizienz pro Minute und die besten Aufstellungen berechnen.
+- **Dashboard-Design einbauen:** Übersicht (Spielstand, Spieler, Viertel-Filter) und Spielerseite nach dem Design-Entwurf.
+- **Trainer-Zusammenfassung:** „3 Stärken, 3 Baustellen, die passenden Clips für Dienstag“ – zunächst mit festen Regeln aus der Statistik, ohne KI-Schlüssel.
+- **Saison-Statistik** über alle Spiele, Export als PDF/Excel.
+- **Video-Werkzeug für Trainer:** in Szenen zeichnen (Laufwege, Positionen).
+- **Test mit fünf Trainern** aus der Region: Zeit pro Spiel, Clips im Training genutzt, Zahlungsbereitschaft.
+
+### Später (langfristig)
+
+- **Spieler-/Objekt-Tracking** (wer steht wo, wer hat den Ball) – siehe Entscheidung unten.
+- **Wurferkennung im Spielvideo:** Ball/Korb im Spiel erkennen, Treffer/Fehlwurf und Wurfposition automatisch (heute nur im Wurftraining).
+- Mehrere Nutzer pro Verein (Trainerteam teilt Spiele), als Handy-App installierbar.
+- Spielereien: Siegchance aus Liga-Ergebnissen.
+
+---
+
+## 5. Offene Entscheidungen
+
+| Frage | Optionen | Stand |
+|---|---|---|
+| Spieler-Tracking | (a) kleines Erkennungsmodell im Browser + eigener Tracker (kostenlos, ungenauer) · (b) Cloud-GPU mit großem Modell (genauer, kostet pro Spiel) | NVIDIA LocateAnything ist nur nicht-kommerziell nutzbar, braucht ~12 GB Grafikspeicher und arbeitet auf Einzelbildern. Empfehlung: (a) zuerst |
+| Alte Commits mit echten Spielernamen (Testdaten) | Repo neu anlegen (sauberer Verlauf) · wieder privat · so lassen | Offen |
+| Registrierung | offen lassen (für Trainer-Tests nötig) · schließen | Offen |
+| Name | „ProStats“ behalten · „CourtVision“ ist schon belegt (LA Clippers) · Marke Courtex | ProStats |
+
+---
+
+## 6. Technik und Aufbau
+
+### 6.1 Grundprinzip
+
+Statische Web-App aus ES-Modulen, **ohne Build-Schritt und ohne `npm install`**. Externe Bibliotheken kommen zur Laufzeit von jsDelivr – mit fester Version und Prüfsumme. Hosting: Cloudflare Pages (jeder Push auf `main` geht automatisch online). Login und Speichern: Supabase (oder lokal im Browser, wenn nichts eingetragen ist).
+
+### 6.2 Dateien
+
+```
+index.html, styles.css        Oberfläche (eine Seite, Router über #/…)
+_headers                      Sicherheits-Header und CSP für Cloudflare Pages
+src/main.js                   Router: #/ Start · #/team · #/teams · #/einzel · #/spieler/<name> · #/hilfe
+                              #/spiel/<id> Auswertung · #/live|zaehlen/<id> Mitzählen · #/wurf/<id> Wurftraining
+                              #/fern/<id>/<code> Fernbedienung (ohne Login)
+src/config.js                 Supabase-URL + Publishable Key (dürfen öffentlich sein)
+src/store.js                  Speichern (Supabase oder lokal), Mannschaften, Fernbedienungs-Kanal, Fortschritt je Spiel
+src/ui/dom.js                 kleine Helfer: h(), toast(), download(), csvCell() (Schutz vor Formel-Injection)
+
+src/core/   (Logik ohne Oberfläche, mit node testbar)
+  digits.js, net.js, model.js Ziffern lesen: klassisch + eigenes neuronales Netz (model.js wird erzeugt)
+  board.js                    „Ganze Tafel markieren“: Felder selbst finden
+  timeline.js                 Verlauf aus rohen Ablesungen (Viterbi, Spielregeln)
+  stabilize.js                Kamera-Ausgleich für die Tafel
+  paddle.js                   PaddleOCR-Zweitmeinung (Modell mit Prüfsumme)
+  report-parse.js, pdf-words.js  TeamSL-Bericht aus dem PDF
+  pbp.js                      Play-by-Play aus Bildschirmaufnahme
+  match.js, scenes.js         Video-Körbe ↔ Bericht, Spielzeit → Videozeit
+  boxscore.js                 Minuten, Plus/Minus, Würfe, Fouls
+  gameopts.js                 Heim/Gast-Zuordnung zwischen Tafel und Bericht
+  livestate.js                Mitzählen: Stand, Fouls, Viertel, Uhr, Kader, Statistik, Wechsel, Protokoll, Rückgängig
+  board-draw.js               Spielstand-Einblendung (Vorschau und Aufnahme, 3 Vorlagen)
+  vision.js                   MediaPipe: Ball-Erkennung + Skelett (Modelle mit Prüfsumme)
+  shotlogic.js                Wurf-Erkennung aus der Ballbahn, Wurfform, Zusammenfassung
+  motionball.js               Ball über Bewegung + Farbe, Wackel-Ausgleich
+  cdn.js                      Externe Skripte mit fester Version + SRI
+  files.js                    Videodateien der Sitzung im Speicher (nie hochgeladen)
+
+src/views/  (Bildschirme)
+  topbar.js                   Kopfzeile + Navigation (oben am PC, unten am Handy), shell() = Seitenrahmen
+  home.js                     Start: Einführung, zwei Bereiche, zuletzt bearbeitet
+  games.js                    Gemeinsam: alle Wege (MODES mit area/need/result), Formulare, Karten; Team-Bereich
+  einzel.js                   Einzelspieler-Bereich und Spielerprofil
+  help.js                     Hilfe
+  game.js                     Spielansicht: Video links, Reiter rechts
+  calibrate.js, scan.js, report.js, pbp-reader.js, events.js, correct.js, frame.js   die vier Auswerte-Schritte
+  live.js                     Mitzählen (Kamera und Video)
+  shots.js                    Wurftraining
+  teams.js, remote.js, login.js
+
+supabase/schema.sql           Tabellen games, hall_presets mit Zugriffsregeln (RLS)
+supabase/teams.sql            optionale Tabelle teams
+training/                     Ziffern-Netz trainieren (Python: numpy, OpenCV, scikit-learn)
+tests/                        node-Tests, siehe Abschnitt 8
+CLAUDE.md, HANDOFF.md, CHANGELOG.md   Arbeitsregeln, aktueller Stand, Änderungen
+```
+
+### 6.3 Datenmodell
+
+Tabelle `games` (eine Zeile je Spiel oder Training, nur eigene Zeilen sichtbar):
+
+| Spalte | Inhalt |
+|---|---|
+| `heim`, `gast`, `datum`, `halle` | Kopfdaten (Wurftraining: `heim` = Spieler, `gast` = „Wurftraining“) |
+| `video_name`, `video_size`, `video_duration` | nur Name und Größe der Videodatei, nie das Video |
+| `calibration` | Tafel-Rahmen, gelernte Ziffern, Referenzbild für den Kamera-Ausgleich (`refT`), Trainingsbeispiele; **`live`** = Mitzählen { source, settings, state, log, rosters }; **`wurf`** = Wurftraining { settings, shots } |
+| `scan` | rohe Ablesungen der Tafel |
+| `report`, `report_swap` | gelesener Spielbericht / Play-by-Play; ob Team A der Gast ist |
+| `events` | Körbe mit Videozeit, Spieler, Stand |
+| `progress` | Fortschritt für die Liste (Modus `auto`/`kamera`/`video`/`wurf`, Schritte, Treffer) |
+
+Tabelle `hall_presets`: Hallen-Vorlagen (Tafel-Einstellungen) und – bis `teams` angelegt ist – Mannschaften (Name beginnt mit `§team:`).
+
+**Regel:** Neue Funktionen speichern ihre Daten möglichst als neues Feld in `calibration` (JSON). Dann braucht es keine Datenbank-Änderung.
+
+### 6.4 Externe Bibliotheken und Modelle
+
+| Was | Version | Größe | Wofür |
+|---|---|---|---|
+| supabase-js | 2.119.2 (UMD, SRI) | – | Login, Speichern, Realtime |
+| pdf.js | 4.10.38 | – | PDF → Wörter |
+| tesseract.js | 5.1.1 (SRI) | – | Play-by-Play-Texterkennung |
+| onnxruntime-web | 1.20.1 (SRI) | – | PaddleOCR ausführen |
+| qrcode-generator | 1.4.4 (SRI) | – | QR-Code Fernbedienung |
+| @mediapipe/tasks-vision | 1.2.3 | – | Ball-Erkennung + Skelett |
+| PaddleOCR PP-OCRv5 mobile | fester Commit, SHA-384 | ~8 MB | Zweitmeinung Tafel |
+| EfficientDet-Lite0 / Lite2 | float16 v1, SHA-384 | 7,3 / 12,1 MB | Ball (Lite2 = „genauer“) |
+| Pose Landmarker lite | float16 v1, SHA-384 | 5,8 MB | Skelett |
+| eigenes Ziffern-Netz | `src/core/model.js` | klein | LED-Ziffern (896 → 192 → 96 → Klassen) |
+
+Modelle werden beim ersten Mal geladen und im Browser-Cache gehalten.
+
+### 6.5 Export-Formate (Schnittstelle zu V1)
+
+- **Körbe:** `prostats-v2/koerbe`, Version 1, Liste `koerbe`. Jeder Eintrag: `team`, `videozeit_s`, `viertel`, `spieluhr`, `trikot`, `name`, `punkte`, `freiwurf_daneben`, `stand`, `status`.
+- **Mitzählen:** Protokoll als CSV.
+- **Wurftraining:** CSV mit Nr, Treffer, Position, Erkannt (KI/Hand), Unsicher, Videozeit, Uhrzeit, Ellbogen, Knie, Abwurfwinkel.
+- **Trainingsdaten:** gesammelte Korrekturen als JSON zum Nachtrainieren des Ziffern-Netzes.
+
+---
+
+## 7. Erweitern: So fügt man etwas hinzu
+
+### Neuer Bereich (z. B. „Spieler-Einfluss“)
+
+1. **Logik** in `src/core/<name>.js` – ohne DOM, nur Rechnen. Dazu `tests/<name>.test.mjs` (läuft mit `node`).
+2. **Ansicht** in `src/views/<name>.js`: `export async function render<Name>(root, id)` baut die Seite und gibt `{ destroy() }` zurück (Kamera, Schleifen, Listener aufräumen).
+3. **Route** in `src/main.js` eintragen (`#/<route>/<id>`).
+4. **Bereich wählen:** Gehört es zum Team oder zum Einzelspieler? In `src/views/games.js` einen Eintrag in `MODES` (mit `area: 'team' | 'einzel'`, Symbol, Titel, Text, `need`, `result`, Route) und `MODE_BADGE`. Die Kachel dann im passenden Bereich einhängen (`renderTeamArea` in `games.js` bzw. `renderEinzel` in `einzel.js`), ggf. eigenes Formular wie `newTrainingForm`. Gehört der Modus nicht zu „Wurftraining“, `store.areaOf` anpassen. Die Hilfe (`help.js`) zeigt jeden Weg aus `MODES` – dort aufnehmen.
+   Für eine ganz neue Seite in der Navigation: Eintrag in `NAV` (`topbar.js`) und `shell(root, session, '<key>')` benutzen.
+5. **Speichern** über `store.db.update(id, { calibration: { ...game.calibration, <name>: {...} } }, game)`. In `progressOf` (`src/store.js`) den Modus und eine Kurzinfo für die Liste ergänzen.
+6. **Aussehen** am Ende von `styles.css` (eigener Abschnitt). Handy zuerst, Querformat prüfen, sichere Ränder (`env(safe-area-inset-*)`).
+7. **Doku:** Eintrag oben in `CHANGELOG.md`, Stand in `HANDOFF.md`, diese README (Tabelle in 1. und Abschnitt 2).
+
+### Neue externe Bibliothek
+
+In `src/core/cdn.js` mit fester Version und SRI-Prüfsumme eintragen und über `loadLib(name)` laden. Die Adresse muss in die CSP in `_headers` (`script-src`, ggf. `connect-src`), sonst blockiert der Browser sie.
+
+### Neues KI-Modell
+
+Wie in `src/core/vision.js`: feste URL mit Version, SHA-384 berechnen (`curl -s URL | openssl dgst -sha384 -binary | openssl base64 -A`), beim Laden prüfen, im Cache halten. Den Pfad in `connect-src` der CSP freigeben.
+
+### Datenbank ändern
+
+Wenn es wirklich eine neue Tabelle braucht: SQL-Datei in `supabase/`, immer mit Row Level Security (`user_id = auth.uid()`), und im Code einen Ersatz vorsehen, solange die Tabelle fehlt (Beispiel: Mannschaften).
+
+### Ziffern-Netz neu trainieren
 
 ```bash
-cd prostats-v2
-python3 -m http.server 8080
+cd training
+python3 gen.py 60000 1 /tmp/d1.npz            # künstliche Tafel-Ziffern, mehrfach mit anderem Seed
+python3 train.py /tmp/d1.npz /tmp/d2.npz ../src/core/model.js
 ```
 
-Danach http://localhost:8080 öffnen, am besten in Chrome oder Edge.
+Mit echten Bildern: siehe `training/echt/README.md` (Ausschnitte aus einer Aufnahme ziehen, Werte beschriften, mischen, trainieren, mit `evalclip.mjs` die ganze Kette messen).
 
-> Einfach `index.html` doppelklicken funktioniert nicht. Die App braucht einen kleinen Webserver wie oben.
+### Regeln für jede Änderung
 
-## Supabase verbinden (Login und Cloud-Speicher)
+- Oberfläche deutsch, einfach, fürs Handy.
+- Videos nie hochladen, keine API-Schlüssel.
+- Keine echten Spielernamen in Testdaten (Repo ist öffentlich).
+- Logik testbar halten (in `src/core/`), vor dem Hochladen alle Tests laufen lassen.
+- Nach dem Hochladen prüfen, ob die Live-Seite die neuen Dateien ausliefert.
 
-1. Auf supabase.com ein Projekt anlegen.
-2. Im Projekt **SQL Editor** öffnen, den Inhalt von `supabase/schema.sql` einfügen und auf **Run** klicken.
-3. Unter **Project Settings → API** zwei Werte kopieren: die **Project URL** und den **Publishable key** (beginnt mit `sb_publishable_`).
-4. Beide in `src/config.js` eintragen:
-   ```js
-   export const SUPABASE_URL = 'https://xxxx.supabase.co';
-   export const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_...';
-   ```
-   Der Publishable key darf öffentlich im Code stehen. Die Datenbank-Regeln (RLS) sorgen dafür, dass jeder nur seine eigenen Spiele sieht.
-5. Unter **Authentication → URL Configuration** die Adresse deiner Seite als **Site URL** eintragen, zum Beispiel `https://prostats-v2.pages.dev`.
+---
 
-## Online stellen
+## 8. Tests
 
-Die App ist eine reine statische Seite ohne Build-Schritt.
+Alle Tests laufen mit `node`, ohne Browser:
 
-**Cloudflare Pages**: Workers & Pages → Create → Pages → Connect to Git → Repo auswählen
-- Framework preset: *None*
-- Build command: *leer lassen*
-- Build output directory: `/`
+| Befehl | Prüft | Stand |
+|---|---|---|
+| `node tests/real.test.mjs` | Klassische Ziffern-Erkennung an echten Hallen-Ausschnitten | 3/4 richtig (Netz + Verlauf gleichen das aus) |
+| `node tests/synth.test.mjs` | Ziffern-Erkennung an künstlichen Tafeln | 297/300 |
+| `node tests/net.test.mjs` | Netz an echten Ausschnitten (20-Stellen-Check), Einzelbild | 27/40 je Einzelbild; im Verlauf 99–100 % |
+| `node tests/timeline.test.mjs` | Verlauf aus fehlerhaften Ablesungen | 66/66 Körbe, Uhr 99 % |
+| `node tests/game.test.mjs` | Ganzes simuliertes Spiel inkl. Auszeiten, Pausen, verschobener Kamera | Punkte 99,8 % / 97 %, Uhr 90 %, Auszeiten 4/8 |
+| `node tests/stabilize.test.mjs` | Kamera-Ausgleich | OK |
+| `node tests/report.test.mjs tests/fixtures/words.json tests/fixtures/ref.json tests/fixtures/bericht.pdf.truth.json` | Bericht-Parser = Python-Original | OK |
+| `node tests/match.test.mjs tests/fixtures/words.json` | Abgleich Video ↔ Bericht | 51/51 |
+| `node tests/pbp.test.mjs` | Play-by-Play-Auswertung | 231 Aktionen, Endstand stimmt |
+| `node tests/boxscore.test.mjs` | Minuten, Plus/Minus, Würfe | OK |
+| `node tests/live.test.mjs` | Mitzählen, Kader, Statistik | OK |
+| `node tests/shots.test.mjs` | Wurf-Erkennung (Treffer, kurz, lang, Ring raus, Brett rein, Airball, Aussetzer, Wurfform, Bewegung/Farbe, Wackeln) | alle bestanden |
 
-**Vercel**: Add New → Project → Repo importieren
-- Framework: *Other*
-- Build command: *leer*
-- Output directory: `.` (Punkt)
+Für das Wurftraining gibt es zusätzlich eine Simulation der ganzen Kette: Videobilder mit ffmpeg als RGBA einlesen, Ausschnitt 192×192, dann `estimateShift` → `findBallBlobs` → `pickBall` → `ShotTracker` (Beschreibung in `HANDOFF.md`).
 
-Bei jedem Push auf `main` geht die neue Version automatisch online.
+---
 
-## Tipps fürs Filmen
+## 9. Starten, verbinden, online stellen
 
-- Die Anzeigetafel sollte **das ganze Spiel im Bild** sein, auch wenn sie nur klein in der Ecke steht.
-- **Kamera fest** aufstellen (Stativ) und nicht zoomen. Sonst verrutschen die Rahmen.
-- Kein Gegenlicht auf der Tafel. LED-Tafeln funktionieren am besten.
-- Mindestens 1080p, 4K ist ideal.
+### Lokal ohne Login
 
-## Für Entwickler
+Solange in `src/config.js` nichts eingetragen ist, läuft die App lokal und speichert im Browser:
 
-```
-index.html, styles.css     Oberfläche
-src/core/                  Logik ohne Oberfläche (testbar mit Node)
-  net.js, model.js         Neuronales Netz für LED-Ziffern (im Browser, ohne Server/Schlüssel), trainiert mit echten
-                           Hallenbildern + künstlichen Ziffern; Ziffernplätze sucht die App im 20-Stellen-Check selbst
-                           (Klasse "Platz verrutscht" hilft beim Einpassen), lernt Korrekturen der eigenen Tafel
-  board.js                 "Ganze Tafel markieren": findet Heim, Gast, Uhr, Viertel selbst (was sich ändert, ist Anzeige)
-  digits.js                Ersatz-Erkennung ohne bekannte Ziffernplätze (blendet Beschriftungen per LED-Farbe aus)
-  timeline.js              Verlauf prüfen (Viterbi, mit den Wahrscheinlichkeiten des Netzes): Punkte steigen nur,
-                           Uhr läuft runter, steht oder zählt hoch (Pause/Auszeit), letzte Minute "55.2", Viertel steigt
-  report-parse.js          TeamSL-Spielbericht auslesen (Port von spielbericht.py)
-  pdf-words.js             PDF → Wörter mit Position (pdf.js)
-  match.js                 Video-Körbe mit Bericht-Körben verknüpfen
-src/views/                 Bildschirme und Panels
-src/store.js               Speichern: lokal oder Supabase
-supabase/schema.sql        Tabellen und Zugriffsregeln
-tests/                     node tests/real.test.mjs (echte Hallen-Ausschnitte), node tests/synth.test.mjs, node tests/timeline.test.mjs,
-                           node tests/match.test.mjs tests/fixtures/words.json
+```bash
+python3 -m http.server 8080      # im Projektordner, dann http://localhost:8080 öffnen (Chrome/Edge)
 ```
 
-Bibliotheken (supabase-js, pdf.js) werden zur Laufzeit von einem CDN geladen. Deshalb gibt es kein `npm install`.
+`index.html` per Doppelklick geht nicht – die App braucht einen kleinen Webserver.
 
-**Netz neu trainieren:** `cd training && python3 gen.py 60000 1 /tmp/d1.npz` (künstliche Tafel-Ziffern; mehrfach mit anderem Seed), dann `python3 train.py /tmp/d1.npz /tmp/d2.npz ../src/core/model.js`. Braucht nur numpy, OpenCV und scikit-learn.
+### Supabase verbinden
 
-**Export-Format (Schnittstelle zu V1):** `prostats-v2/koerbe`, Version 1, mit einer Liste `koerbe`. Jeder Eintrag hat `team`, `videozeit_s`, `viertel`, `spieluhr`, `trikot`, `name`, `punkte`, `freiwurf_daneben`, `stand` und `status`.
+1. Projekt auf supabase.com anlegen, im **SQL Editor** `supabase/schema.sql` ausführen (optional `supabase/teams.sql`).
+2. Unter **Project Settings → API** die **Project URL** und den **Publishable key** (`sb_publishable_…`) in `src/config.js` eintragen. Der Schlüssel darf öffentlich sein; die Daten schützt RLS.
+3. Unter **Authentication → URL Configuration** die Seitenadresse als **Site URL** eintragen.
 
-## Sicherheit
+### Online stellen
 
-Das Repo ist öffentlich. Es enthält keine Geheimnisse: Der Supabase-*publishable*-Schlüssel in `src/config.js`
-darf öffentlich sein, die Daten schützt Row Level Security (ohne Login kein Zugriff, jeder sieht nur seine
-eigenen Spiele). Details und Meldung von Lücken: [SECURITY.md](SECURITY.md).
+Reine statische Seite. **Cloudflare Pages:** Repo verbinden, Framework *None*, Build command leer, Output `/`. (Vercel: Framework *Other*, Output `.`.) Jeder Push auf `main` geht automatisch online. Die Sicherheits-Header kommen aus `_headers`.
+
+### Tipps fürs Filmen
+
+- **Spiel:** Anzeigetafel das ganze Spiel im Bild, Kamera fest (Stativ), nicht zoomen, kein Gegenlicht auf der Tafel, mindestens 1080p.
+- **Wurftraining:** seitlich oder schräg hinter dem Werfer, Korb und Werfer im Bild, Stativ, gutes Licht.
+
+---
+
+## 10. Grenzen und bekannte Probleme
+
+- **Wurftraining** ist nur mit künstlichen Videos geprüft. Hallenlicht, Trikotfarben (orange!) und weit entfernte Körbe können die Erkennung stören – dann ✓/✗ von Hand und Rückmeldung.
+- **Hintergrund-Tabs:** Chrome bremst Tabs, die nicht sichtbar sind (Bildschleife ~1×/s). Dann erkennt die Wurf-KI nichts. Am Handy mit offenem Bildschirm kein Problem.
+- **Tafel-Scan:** Die Spieluhr ist im simulierten Spiel nur zu 90 % sekundengenau, Auszeiten werden nicht immer erkannt (4/8). Punkte sind die Stärke.
+- **Kamera muss fest stehen**, sonst verrutschen Rahmen (der Kamera-Ausgleich hilft bei kleinen Verschiebungen).
+- **Aufnahme-Format** hängt vom Browser ab (MP4 auf iPhone/Safari, sonst oft WebM).
+- Aufnahmen liegen nur auf dem Gerät und gehen beim Schließen der Seite verloren, wenn sie nicht gesichert wurden.
+
+---
+
+## 11. Sicherheit
+
+Das Repo ist öffentlich und enthält keine Geheimnisse. Der Supabase-*publishable*-Schlüssel in `src/config.js` darf öffentlich sein; die Daten schützt Row Level Security (ohne Login kein Zugriff, jeder sieht nur seine eigenen Spiele). Dazu: Content-Security-Policy und weitere Header (`_headers`), feste Versionen und Prüfsummen für alle Bibliotheken und Modelle, geheimer 16-stelliger Fernbedienungs-Code mit Befehlsprüfung, Schutz vor Formel-Injection in CSV-Exporten, GitHub-Schutz gegen versehentlich hochgeladene Schlüssel.
+
+Details und Meldung von Lücken: [SECURITY.md](SECURITY.md).
