@@ -30,7 +30,7 @@ const ico = {
 export async function renderLive(root, id, mode = 'kamera') {
   const game = await store.db.get(id);
   if (!game) {
-    root.append(h('div', { class: 'page' }, h('p', {}, 'Spiel nicht gefunden. '), h('a', { href: '#/' }, 'Zur Übersicht')));
+    root.append(h('div', { class: 'page' }, h('p', {}, 'Spiel nicht gefunden. '), h('a', { href: '#/team' }, 'Zum Team-Bereich')));
     return {};
   }
   const stored = game.calibration?.live || {};
@@ -523,7 +523,7 @@ export async function renderLive(root, id, mode = 'kamera') {
       h('div', { class: 'set-title' }, 'Spiel'),
       h('div', { class: 'set-group' },
         h('a', { class: 'set-row', href: `#/spiel/${game.id}` }, 'Auswertung (Körbe, Highlights, Statistik)', h('span', { class: 'spacer' }), '›'),
-        h('a', { class: 'set-row', href: '#/' }, 'Frühere Spiele', h('span', { class: 'spacer' }), '›'),
+        h('a', { class: 'set-row', href: '#/team' }, 'Alle Spiele (Team)', h('span', { class: 'spacer' }), '›'),
         h('button', { class: 'set-row', onClick: exportLog }, 'Protokoll exportieren (CSV)')),
       h('p', { class: 'set-note' }, 'Alles kostenlos, ohne Abo. Videos bleiben auf deinem Gerät.'));
     openSheet(page);
@@ -605,7 +605,7 @@ export async function renderLive(root, id, mode = 'kamera') {
 
   function leave() {
     if (rec && !confirm('Die Aufnahme läuft noch. Wirklich verlassen? Das Video geht verloren.')) return;
-    location.hash = '#/';
+    location.hash = '#/team';
   }
 
   return {

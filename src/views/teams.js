@@ -1,12 +1,10 @@
 // Mannschaften mit Kader: Name, Farbe, Spieler (Nummer + Name). Fürs Handy gebaut.
 import * as store from '../store.js';
 import { h, clear, toast } from '../ui/dom.js';
-import { topbar } from './topbar.js';
+import { shell } from './topbar.js';
 
 export async function renderTeams(root, session) {
-  root.append(topbar(session));
-  const page = h('main', { class: 'page' });
-  root.append(page);
+  const page = shell(root, session, 'team');
   const list = h('div', { class: 'games' });
   const editorHost = h('div');
   let teams = [];
@@ -80,7 +78,7 @@ export async function renderTeams(root, session) {
 
   page.append(
     h('div', { class: 'row', style: { justifyContent: 'space-between' } },
-      h('div', {}, h('a', { href: '#/', class: 'small muted' }, '‹ Übersicht'), h('h1', { class: 'home-h' }, 'Mannschaften')),
+      h('div', {}, h('a', { href: '#/team', class: 'small muted' }, '‹ Team'), h('h1', { class: 'home-h' }, 'Mannschaften')),
       h('button', { class: 'btn primary', onClick: () => edit(null) }, '+ Mannschaft')),
     h('p', { class: 'hint' }, 'Mit Kader kannst du beim Mitzählen nach jedem Korb die Nummer antippen und erweiterte Statistik (Rebounds, Assists, Ballverluste …) sammeln. Beim neuen Spiel wird der Kader übernommen.'),
     editorHost, list);

@@ -12,7 +12,7 @@ import { fileCache } from '../core/files.js';
 export async function renderGame(root, id) {
   const game = await store.db.get(id);
   if (!game) {
-    root.append(h('div', { class: 'page' }, h('p', {}, 'Spiel nicht gefunden. '), h('a', { href: '#/' }, 'Zur Übersicht')));
+    root.append(h('div', { class: 'page' }, h('p', {}, 'Spiel nicht gefunden. '), h('a', { href: '#/team' }, 'Zum Team-Bereich')));
     return {};
   }
 
@@ -238,7 +238,7 @@ export async function renderGame(root, id) {
 
   // ---- Kopf, Reiter, Seitenleiste --------------------------------------------
   const head = h('header', { class: 'game-head' },
-    h('a', { class: 'btn icon-only ghost', href: '#/', 'aria-label': 'Zur Übersicht' }, icon('back')),
+    h('a', { class: 'btn icon-only ghost', href: '#/team', 'aria-label': 'Zurück zu den Spielen' }, icon('back')),
     h('div', {}, h('h1', {}, `${game.heim} – ${game.gast}`), h('div', { class: 'muted small' }, [fmtDate(game.datum), game.halle].filter(Boolean).join(' · '))),
     h('span', { class: 'spacer', style: { flex: 1 } }),
     h('a', { class: 'btn sm', href: `#/zaehlen/${game.id}`, title: 'Video abspielen und Punkte/Fouls selbst antippen' }, '✋ Selbst mitzählen'),
@@ -247,7 +247,7 @@ export async function renderGame(root, id) {
     h('button', { class: 'btn sm ghost danger', onClick: async () => {
       if (!confirm(`Spiel „${game.heim} – ${game.gast}“ wirklich löschen? Das Video bleibt auf deinem Rechner.`)) return;
       gone = true; clearTimeout(timer); pending = {};
-      await store.db.remove(game.id); location.hash = '#/';
+      await store.db.remove(game.id); location.hash = '#/team';
     } }, icon('trash'), 'Löschen'));
 
   const TABS = [

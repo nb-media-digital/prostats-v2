@@ -28,7 +28,7 @@ const ico = {
 export async function renderShots(root, id) {
   const game = await store.db.get(id);
   if (!game) {
-    root.append(h('div', { class: 'page' }, h('p', {}, 'Training nicht gefunden. '), h('a', { href: '#/' }, 'Zur Übersicht')));
+    root.append(h('div', { class: 'page' }, h('p', {}, 'Training nicht gefunden. '), h('a', { href: '#/einzel' }, 'Zu Einzelspieler')));
     return {};
   }
   const stored = game.calibration?.wurf || {};
@@ -525,7 +525,7 @@ export async function renderShots(root, id) {
   }
 
   // ---------- Bedienung ----------
-  const exitBtn = h('button', { class: 'lv-btn exit', 'aria-label': 'Zurück zur Übersicht', html: ico.back, onClick: () => leave() });
+  const exitBtn = h('button', { class: 'lv-btn exit', 'aria-label': 'Zurück zum Spielerprofil', html: ico.back, onClick: () => leave() });
   const madeBtn = h('button', { class: 'wurf-btn made', 'aria-label': 'Treffer von Hand', onClick: () => addShot(true, false) }, '✓');
   const missBtn = h('button', { class: 'wurf-btn miss', 'aria-label': 'Fehlwurf von Hand', onClick: () => addShot(false, false) }, '✗');
   const undoBtn = h('button', { class: 'lv-btn sm', 'aria-label': 'Letzten Wurf entfernen', html: ico.undo, onClick: undo });
@@ -576,7 +576,7 @@ export async function renderShots(root, id) {
 
   function leave() {
     if (rec && !confirm('Die Aufnahme läuft noch. Wirklich verlassen? Das Video geht verloren.')) return;
-    location.hash = '#/';
+    location.hash = `#/spieler/${encodeURIComponent((game.heim || 'Ich').trim())}`;
   }
 
   return {
