@@ -2,12 +2,15 @@
 import * as store from './store.js';
 import { clear } from './ui/dom.js';
 import { renderLogin } from './views/login.js';
-import { renderGames } from './views/games.js';
+import { renderTeamArea } from './views/games.js';
 import { renderGame } from './views/game.js';
 import { renderLive } from './views/live.js';
 import { renderTeams } from './views/teams.js';
 import { renderRemote } from './views/remote.js';
 import { renderShots } from './views/shots.js';
+import { renderHome } from './views/home.js';
+import { renderEinzel, renderPlayer } from './views/einzel.js';
+import { renderHelp } from './views/help.js';
 
 const app = document.getElementById('app');
 let current = null;   // aktuelle Ansicht (mit destroy)
@@ -39,7 +42,12 @@ async function route() {
       if (w) view = await renderShots(host, w[1]);
       else if (l) view = await renderLive(host, l[2], l[1] === 'zaehlen' ? 'video' : 'kamera');
       else if (location.hash.startsWith('#/teams')) view = await renderTeams(host, session);
-      else view = m ? await renderGame(host, m[1], session) : await renderGames(host, session);
+      else if (m) view = await renderGame(host, m[1], session);
+      else if (/^#\/team\b/.test(location.hash)) view = await renderTeamArea(host, session);
+      else if (/^#\/einzel\b/.test(location.hash)) view = await renderEinzel(host, session);
+      else if (location.hash.startsWith('#/spieler/')) view = await renderPlayer(host, session, location.hash.slice('#/spieler/'.length).split('?')[0]);
+      else if (location.hash.startsWith('#/hilfe')) view = await renderHelp(host, session);
+      else view = await renderHome(host, session);
     }
     if (my !== seq) { view?.destroy?.(); host.remove(); return; }
     current = view;

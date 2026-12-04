@@ -53,6 +53,9 @@ export async function signOut() {
 
 // ---- Fortschritt (fuer die Spieleliste) -----------------------------------
 
+/** Bereich eines Eintrags: 'einzel' (Wurftraining) oder 'team' (Spiele). */
+export function areaOf(g) { return (g.progress?.mode || (g.calibration?.wurf ? 'wurf' : 'auto')) === 'wurf' ? 'einzel' : 'team'; }
+
 export function progressOf(g) {
   const f = g.calibration?.fields || {};
   return {
@@ -86,6 +89,7 @@ const local = {
       .sort((a, b) => (b.datum || '').localeCompare(a.datum || ''));
   },
   async get(id) { return readLS(LS_GAMES).find((g) => g.id === id) || null; },
+  async getMany(ids) { const set = new Set(ids); return readLS(LS_GAMES).filter((g) => set.has(g.id)); },
   async create(data) {
     const g = { id: uid(), created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...data };
     g.progress = progressOf(g);
@@ -124,6 +128,8 @@ const cloud = {
     return q((await sb()).from('games').select(LIST_FIELDS.join(',')).order('datum', { ascending: false }));
   },
   async get(id) { return q((await sb()).from('games').select('*').eq('id', id).maybeSingle()); },
+  /** Mehrere Einträge komplett (z. B. alle Wurftrainings eines Spielers fürs Profil). */
+  async getMany(ids) { return ids.length ? q((await sb()).from('games').select('*').in('id', ids)) : []; },
   async create(data) {
     const g = { ...data };
     if (!g.datum) g.datum = null;
