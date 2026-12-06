@@ -2,6 +2,29 @@
 
 Neueste oben. Format: Datum – Version – was sich für Niclas ändert.
 
+## 2026-12-06 (3) – Onboarding, Kader automatisch, KI zuerst
+- **Onboarding** beim ersten Start (`#/willkommen`, `src/views/onboarding.js`): Willkommen („Die KI trägt ein – du bestätigst“) → Wofür? **Trainer/Team, Einzelspieler oder beides** → Verein + **Heimhalle** → Mannschaft + **Jahrgang** → Kader → Fertig mit „Erstes Spielvideo mit KI analysieren“. Einzelspieler: Name, Jahrgang, Trainingshalle. Jeder Schritt speichert sofort, „Später einrichten“ geht immer. Handy, Tablet und PC.
+- **Kader automatisch erstellen** (`src/views/kaderimport.js`) – im Onboarding und in Verein → Mannschaft/Gegner:
+  - 📄 **Spielbericht (TeamSL-PDF):** beide Teams werden gelesen, das eigene am Vereinsnamen erkannt (Allerweltswörter wie „TSV“ zählen nicht), Altersklasse wird übernommen. Ein PDF, das kein Spielbericht ist (z. B. Kaderliste), wird als Liste gelesen.
+  - 📷 **Foto / Screenshot** einer Kaderliste, der Verbandsseite oder eines Spielberichtsbogens: Texterkennung im Browser (Tesseract).
+  - 📋 **Liste einfügen**, z. B. von basketball-bund.net kopiert: versteht Nummer vorne/hinten, „Nachname, Vorname“, Spalten Nachname/Vorname, Geburtsdatum → Jahrgang, ignoriert Passnummern und Kopfzeilen (`parseRosterSmart`).
+  - **Spieler ohne Nummer** (typisch bei Verbandslisten) werden gemerkt (`ohneNr`) und bekommen ihre Nummer automatisch beim Kader-Abgleich des ersten Spielberichts (`absorbPending`, strenger Namensvergleich).
+- **Startseite** richtet sich nach der Rolle (Einzelspieler zuerst bzw. „Hallo Max“), Hinweis „In 2 Minuten eingerichtet“ solange nicht eingerichtet; beim allerersten Start direkt ins Onboarding.
+- **KI zuerst:** „Spielvideo mit KI analysieren“ steht im Team-Bereich und auf der Startseite vorne; Kennzeichnung „KI-Analyse“.
+- Profil (`store.profile`, Rolle/Name/Jahrgang) wie der Verein in `hall_presets` (`§profile:`) bzw. lokal `ps2:profile`. Tests in `tests/club.test.mjs` erweitert (Kader aus echtem Bericht, Listen-Formate, Spieler ohne Nummer).
+
+## 2026-12-06 (2) – Verein & Voreinstellungen
+- Neue Seite **Verein** (`#/verein`, `src/views/verein.js`, Menüpunkt 🛡️): einmal anlegen, bei jedem Spiel dabei.
+  - **Verein:** Name, Kürzel, Farbe, Saison. Mannschaften heißen automatisch „Verein + Mannschaft“ (TSV Peiting U16).
+  - **Mannschaften:** Bezeichnung, Jahrgang, Liga, Saison, Trainer, Farbe; **Kader mit fester Nummer**, Position, Jahrgang, Zähler „Spiele“; Schnell-Eingabe „7 Max Muster, 2010“.
+  - **Hallen:** Name, Ort, Heimhalle, Spielfeld (Länge, Breite, Dreierlinie), Kamera-Standort, Notiz und die **Anzeigetafel** (Felder + Gelerntes).
+  - **Gegner:** „Frei“ (nur Name, Kader je Spiel aus dem Bericht) oder „Kader merken“ (sammelt Nummern/Namen aus den Spielberichten).
+- **Neues Spiel:** Mannschaft, Heim-/Auswärtsspiel, Gegner (Vorschläge, optional speichern) und Halle wählen. Kader und Farben (Live/Video) bzw. die **Anzeigetafel der Halle** (automatisch) werden übernommen. Gespeichert in `calibration.setup` = { teamId, oppId, hallId, side }.
+- **Anzeigetafel:** „In Halle speichern“ / „Aus Halle laden“; Spiele ohne Halle können in einer Halle speichern. Laden einer Vorlage behält die Spiel-Zuordnung.
+- **Spielbericht → Kader-Abgleich** über die Nummer: passt / neu / anderer Name (Trikottausch, gilt nur für dieses Spiel) / nicht gespielt. „Kader aktualisieren“ ergänzt neue Nummern und zählt das Spiel bei jedem Spieler; Gegner-Kader merken. Alte Spiele lassen sich dort einer Mannschaft zuordnen.
+- Speicher ohne Datenbank-Änderung: Verein/Hallen/Gegner in `hall_presets` (Präfix `§club:`/`§hall:`/`§opp:`), Mannschaften wie bisher (`§team:` bzw. Tabelle `teams`, neu optional Spalte `meta`). Lokal: `ps2:club`, `ps2:halls`, `ps2:opps`.
+- `#/teams` leitet auf `#/verein` um; `src/views/teams.js` entfernt. Logik in `src/core/club.js`, Test `tests/club.test.mjs`.
+
 ## 2026-12-06 – Anzeigetafel: Uhr mit Gedächtnis, Korrekturen, Verlaufs-Liste
 - **Uhr mit Gedächtnis** (`decodeClockFull` in `src/core/timeline.js`): Zeigt die Tafel bei Auszeit/Pause einen Zähler, merkt sich die Suche die Spielzeit und erwartet danach die Rückkehr genau dorthin. Zähler von 0:00 hoch, von 1:00/0:30 runter, 2:00/15:00 Pausen-Zähler nach Viertelende, Tafel dunkel. Neue Ausgabe `clock.game` = echte Spielzeit (auch während des Zählers), `clock.detour`, Modi `aus-up|aus-down|aus-stop|aus-dunkel|korr|unlesbar`.
 - **Spielregeln in der Suche:** Auszeit nur bei stehender Uhr, Viertel beginnt erst, wenn seine Uhr läuft (nach dem Schlusspfiff kein falsches „10:00“), Uhr-Korrekturen des Kampfgerichts, Videoschnitte selten (teuer).

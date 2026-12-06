@@ -46,7 +46,10 @@ Drei Grundsätze gelten für jede Funktion:
 | **Highlights** | Szenen anspringen und als Clip-Folge abspielen | ✅ | Im Browser |
 | **Live filmen & mitzählen** | Spiel mit dem Handy filmen, Punkte per Knopf, Spielstand wird eingeblendet und ins Video eingebrannt | 🟡 | Logik-Tests, im Browser getestet; erste echte Nutzung steht aus |
 | **Video anschauen & eintragen** | Fertiges Video abspielen und Aktionen mit Videozeit antippen | 🟡 | Logik-Tests, im Browser |
-| **Mannschaften & Kader** | Teams mit Farbe und Spielern (Nummer + Name), Spieler nach jedem Korb antippen, erweiterte Statistik | 🟡 | Logik-Tests, im Browser |
+| **Onboarding** | Erster Start: Team, Einzelspieler oder beides → Verein, Heimhalle, Mannschaft mit Jahrgang, Kader → erstes Video mit KI analysieren | 🟡 | Lokal im Browser (Handy, Tablet, PC) |
+| **Kader automatisch** | Aus Spielbericht-PDF, Foto/Screenshot (Texterkennung) oder kopierter Verbandsliste; Spieler ohne Nummer bekommen sie aus dem ersten Spielbericht | 🟡 | Logik am echten Bericht-Beispiel + Listen-Formate; PDF/Foto im Browser noch nicht |
+| **Verein & Voreinstellungen** | Verein → Mannschaften (Jahrgang, Liga) → Kader mit fester Nummer; Hallen mit Anzeigetafel, Spielfeld, Kamera; Gegner frei oder mit gemerktem Kader. Neues Spiel übernimmt alles, Spielbericht wird über die Nummer mit dem Kader abgeglichen | 🟡 | Logik-Tests (`club.test.mjs`), lokal im Browser (Handy + PC) |
+| **Mannschaften & Kader** | Spieler nach jedem Korb antippen, erweiterte Statistik | 🟡 | Logik-Tests, im Browser |
 | **Fernbedienung** | Zweites Handy steuert den Spielstand (QR-Code, ohne Login) | 🟡 | Im Browser mit zwei Fenstern |
 | **Wurftraining mit KI** | Handy aufs Stativ: Ball-Erkennung zählt Treffer/Fehlwurf, Skelett misst die Wurfform | 🟡 | Unit-Tests, zwei künstliche Testvideos: 48/48 Würfe richtig, im Browser 6/6. **In der Halle noch nicht getestet** |
 | Login & Cloud-Speicher | Supabase, jeder sieht nur seine eigenen Spiele | ✅ | Zugriff von außen geprüft |
@@ -65,9 +68,10 @@ Die App hat **zwei getrennte Bereiche** und eine Navigation (am Handy unten, am 
 
 | Seite | Adresse | Was dort ist |
 |---|---|---|
+| 👋 **Willkommen** | `#/willkommen` | Onboarding beim ersten Start (später über Hilfe erneut) |
 | 🏠 **Start** | `#/` | Einführung beim ersten Besuch, die zwei Bereiche mit Kennzahlen, zuletzt bearbeitet, „Wo liegt was?“ |
 | 👥 **Team** | `#/team` | Neues Spiel (3 Wege, je mit „Du brauchst …“), Mannschaften, **alle Spiele gruppiert nach Mannschaft** mit Suche und Filter |
-| 👥 Mannschaften | `#/teams` | Mannschaften mit Farbe und Kader |
+| 🛡️ **Verein** | `#/verein` | Verein, Mannschaften (Jahrgang, Liga, Kader mit fester Nummer), Hallen (Anzeigetafel, Spielfeld, Kamera), Gegner (frei / Kader merken). `#/teams` leitet hierher |
 | 👤 **Einzelspieler** | `#/einzel` | Neues Training (Wurftraining), **alle Spieler** mit Quote und Mini-Verlauf, letzte Trainings |
 | 👤 Spielerprofil | `#/spieler/<name>` | Quote gesamt, Entwicklung je Training, Quote je Position, Wurfform Treffer vs. Fehlwurf, alle Trainings, „Neues Training für …“ |
 | ❓ **Hilfe** | `#/hilfe` | Alle Wege mit „Du brauchst / Ergebnis“, wo die Daten liegen, Tipps, häufige Fragen |
@@ -109,9 +113,12 @@ Handy aufs Stativ (Korb und Werfer im Bild), einmal auf den Ring tippen (Breite 
 - **Die KI schlägt vor, du bestätigst:** ✓/✗ von Hand, Rückgängig, jeden Wurf umdrehen oder löschen, ▶ springt im Video zum Wurf.
 - Aufnahme mit eingebranntem Skelett, Ballbahn und Zähler. CSV-Export.
 
-### 2.5 👥 Mannschaften (`#/teams`) und 📱 Fernbedienung (`#/fern/<id>/<code>`)
+### 2.5 🛡️ Verein (`#/verein`) und 📱 Fernbedienung (`#/fern/<id>/<code>`)
 
-- Mannschaften mit Name, Farbe und Kader. Werden beim Mitzählen und im Wurftraining (Spielerliste) angeboten.
+- **Einmal anlegen, bei jedem Spiel dabei:** Verein (Name, Kürzel, Farbe, Saison) → Mannschaften (Bezeichnung, Jahrgang, Liga, Saison, Trainer) → Kader mit **fester Nummer**, Position, Jahrgang. Hallen mit Anzeigetafel-Vorlage, Spielfeldmaßen und Kamera-Standort. Gegner „frei“ oder „Kader merken“.
+- **Neues Spiel:** Mannschaft, Heim/Auswärts, Gegner und Halle wählen → Kader, Farben und die Tafel der Halle sind schon da.
+- **Anzeigetafel:** im Reiter „Anzeigetafel“ „In Halle speichern“ – beim nächsten Spiel in der Halle ist sie eingerichtet.
+- **Spielbericht:** Kader-Abgleich über die Nummer (passt / neu / anderer Name / nicht gespielt), „Kader aktualisieren“ zählt das Spiel bei jedem Spieler, Gegner-Kader merken.
 - Fernbedienung: Im Mitzähl-Modus einen QR-Code zeigen, zweites Handy scannt, steuert den Spielstand. Läuft über einen geheimen 16-stelligen Code (Supabase Realtime), ohne Login auf dem zweiten Handy.
 
 ---
@@ -134,6 +141,7 @@ Was als Vorlage, Testmaterial oder Idee kam – und wo es gelandet ist. Videos u
 | 30.11. | Älterer Chatverlauf zur Idee **„CourtVision“** (KI-Basketball-Analyse, Marktbewertung, MVP 0.1 vom Juli in Next.js) | Einordnung und Strategie | Ergebnis: ProStats V2 deckt die damalige Roadmap (Upload, Marker, Clips, Score-Verlauf, Tafel-OCR, Spielerbezug, gehostet) ab; offen sind Wurferkennung im Spiel und Tracking. Ideen in [4.](#4-ziele-und-roadmap) übernommen |
 | 01.12. | Instagram-Reel „Premier-League-Projekte mit KI“ (Ergebnis-Vorhersage, Spielerwert, KI-Scout) | Ideen | Übertragen: „Spieler-Einfluss & beste Fünfer“ (Roadmap) |
 | 01.12. | Instagram-Reel zu Hand-Tracking mit MediaPipe | „So etwas als Wurftracker“ | Wurftraining mit KI |
+| 06.12. | Ausrichtung: V2 = **KI trägt ein** (Unterschied zu V1, alles manuell); Verein → Mannschaft (Jahrgang) → Spieler mit fester Nummer, Halle, Gegner; Onboarding Team/Einzelspieler; Kader aus Verbandsliste oder Spielberichtsbögen | Erste Funktionen für alle Geräte | Verein & Voreinstellungen, Onboarding, Kader automatisch |
 | – | Design-Entwurf **„ProStats Dashboard“** (Übersicht + Spielerseite, dunkles Design) | Neues Aussehen der Auswertung | Noch nicht eingebaut (Roadmap) |
 
 Verwandte eigene Apps: **ProStats V1** (Base44, rein händisches Tracking mit Wurfkarte, PDF/Excel-Export) und der **SoloHoops Tracker** (Einzelspieler). V2 ist eine eigene App; zu V1 gibt es eine Export-Schnittstelle (siehe [6.5](#65-export-formate-schnittstelle-zu-v1)).
@@ -214,6 +222,7 @@ src/core/   (Logik ohne Oberfläche, mit node testbar)
   boxscore.js                 Minuten, Plus/Minus, Würfe, Fouls
   gameopts.js                 Heim/Gast-Zuordnung zwischen Tafel und Bericht
   livestate.js                Mitzählen: Stand, Fouls, Viertel, Uhr, Kader, Statistik, Wechsel, Protokoll, Rückgängig
+  club.js                     Verein: Namen, Kader-Abgleich über die Nummer, Tafel aus der Halle, Spiel-Vorbelegung
   board-draw.js               Spielstand-Einblendung (Vorschau und Aufnahme, 3 Vorlagen)
   vision.js                   MediaPipe: Ball-Erkennung + Skelett (Modelle mit Prüfsumme)
   shotlogic.js                Wurf-Erkennung aus der Ballbahn, Wurfform, Zusammenfassung
@@ -231,7 +240,10 @@ src/views/  (Bildschirme)
   calibrate.js, scan.js, report.js, pbp-reader.js, events.js, correct.js, frame.js   die vier Auswerte-Schritte
   live.js                     Mitzählen (Kamera und Video)
   shots.js                    Wurftraining
-  teams.js, remote.js, login.js
+  verein.js                   Verein & Voreinstellungen (Mannschaften, Hallen, Gegner)
+  onboarding.js               Einrichtung beim ersten Start
+  kaderimport.js              Kader automatisch: Spielbericht-PDF, Foto/Screenshot (Tesseract), Liste
+  remote.js, login.js
 
 supabase/schema.sql           Tabellen games, hall_presets mit Zugriffsregeln (RLS)
 supabase/teams.sql            optionale Tabelle teams
@@ -254,7 +266,7 @@ Tabelle `games` (eine Zeile je Spiel oder Training, nur eigene Zeilen sichtbar):
 | `events` | Körbe mit Videozeit, Spieler, Stand |
 | `progress` | Fortschritt für die Liste (Modus `auto`/`kamera`/`video`/`wurf`, Schritte, Treffer) |
 
-Tabelle `hall_presets`: Hallen-Vorlagen (Tafel-Einstellungen) und – bis `teams` angelegt ist – Mannschaften (Name beginnt mit `§team:`).
+Tabelle `hall_presets`: Tafel-Vorlagen und – ohne eigene Tabellen – der Verein: Mannschaften (`§team:`, bis `teams` angelegt ist), Verein (`§club:`), Hallen (`§hall:`, mit Tafel in `board`), Gegner (`§opp:`). Daten jeweils in `calibration`. In `games.calibration.setup` steht, welche Mannschaft, welcher Gegner, welche Halle und ob Heim/Auswärts.
 
 **Regel:** Neue Funktionen speichern ihre Daten möglichst als neues Feld in `calibration` (JSON). Dann braucht es keine Datenbank-Änderung.
 
@@ -348,6 +360,7 @@ Alle Tests laufen mit `node`, ohne Browser:
 | `node tests/pbp.test.mjs` | Play-by-Play-Auswertung | 231 Aktionen, Endstand stimmt |
 | `node tests/boxscore.test.mjs` | Minuten, Plus/Minus, Würfe | OK |
 | `node tests/live.test.mjs` | Mitzählen, Kader, Statistik | OK |
+| `node tests/club.test.mjs` | Verein: Namen, Kader-Abgleich über die Nummer, Zusammenführen, Tafel aus der Halle, Spiel-Vorbelegung | alle bestanden |
 | `node tests/shots.test.mjs` | Wurf-Erkennung (Treffer, kurz, lang, Ring raus, Brett rein, Airball, Aussetzer, Wurfform, Bewegung/Farbe, Wackeln) | alle bestanden |
 
 Für das Wurftraining gibt es zusätzlich eine Simulation der ganzen Kette: Videobilder mit ffmpeg als RGBA einlesen, Ausschnitt 192×192, dann `estimateShift` → `findBallBlobs` → `pickBall` → `ShotTracker` (Beschreibung in `HANDOFF.md`).
