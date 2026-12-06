@@ -2,6 +2,16 @@
 
 Neueste oben. Format: Datum – Version – was sich für Niclas ändert.
 
+## 2026-12-06 – Anzeigetafel: Uhr mit Gedächtnis, Korrekturen, Verlaufs-Liste
+- **Uhr mit Gedächtnis** (`decodeClockFull` in `src/core/timeline.js`): Zeigt die Tafel bei Auszeit/Pause einen Zähler, merkt sich die Suche die Spielzeit und erwartet danach die Rückkehr genau dorthin. Zähler von 0:00 hoch, von 1:00/0:30 runter, 2:00/15:00 Pausen-Zähler nach Viertelende, Tafel dunkel. Neue Ausgabe `clock.game` = echte Spielzeit (auch während des Zählers), `clock.detour`, Modi `aus-up|aus-down|aus-stop|aus-dunkel|korr|unlesbar`.
+- **Spielregeln in der Suche:** Auszeit nur bei stehender Uhr, Viertel beginnt erst, wenn seine Uhr läuft (nach dem Schlusspfiff kein falsches „10:00“), Uhr-Korrekturen des Kampfgerichts, Videoschnitte selten (teuer).
+- **Unlesbare Tafel** (Kamera verschoben/verdeckt): zählt nicht mehr mit; die Uhr meldet „unlesbar“ statt eine Zeit zu erfinden; Viertel/Teamfouls lesen dort nicht mit; Körbe in der Lücke werden am Ende der Lücke mit „Zeit unbekannt“ gemeldet.
+- **Punkte-Korrekturen:** Nimmt das Kampfgericht 1–3 Punkte zurück, erkennt der Verlauf das (Markierung `korrektur`). Schutz: nur ein Schritt, nicht mehrere hintereinander, nicht bei unlesbarer Tafel – Lesefehler erzeugen keine Rücksprünge.
+- **Verlaufs-Liste zum Synchronisieren** (`verlauf()` + Knöpfe „Verlauf als CSV/JSON“ im Scan-Tab): eine Zeile je Ereignis (Start, Korb, Korrektur, Auszeit/Pause Beginn+Ende, Viertelbeginn, Uhr-Korrektur, unlesbar/lesbar, jede volle Minute, Ende) mit Videozeit, Viertel, Spieluhr, gespielter Zeit seit Spielbeginn, Stand, Teamfouls. Format `prostats-v2/verlauf`.
+- „Stand hier“ zeigt die echte Spielzeit, bei Auszeit den Zähler in Klammern. Der Abgleich mit Play-by-Play nutzt jetzt die echte Spielzeit.
+- Schneller: 80-Minuten-Spiel in ~2 s statt ~24 s (Wahrscheinlichkeiten einmal je Bild lesen, nur sinnvolle Nachfolger prüfen).
+- Neuer Test `tests/halle.test.mjs` (hartes simuliertes Spiel, 10 Zufallsspiele geprüft): Punkte 98–100 %, echte Spielzeit meist 97–99 % auf ±1 s, Auszeiten (hoch/runter/dunkel) 7–9 von 8–9, Punkte-Korrekturen alle erkannt, 0 falsche Rücksprünge. `tests/game.test.mjs`: Uhr 90 → 93 %, Auszeiten 4/8 → 8/8.
+
 ## 2026-12-04 – Übersichtlichere Struktur
 - Zwei getrennte Bereiche **Team** und **Einzelspieler** mit Navigation (Handy unten, PC oben): Start · Team · Einzelspieler · Hilfe.
 - **Start** (`home.js`): Einführung beim ersten Besuch (später über Hilfe wieder einblendbar), beide Bereiche mit Kennzahlen, zuletzt bearbeitet, „Wo liegt was?“.

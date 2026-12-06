@@ -1,6 +1,7 @@
-# Übergabe – Stand 2026-12-04
+# Übergabe – Stand 2026-12-06
 
 ## Was zuletzt passiert ist
+- **Anzeigetafel-Verlauf überarbeitet** (06.12., siehe CHANGELOG): Uhr mit Gedächtnis für Auszeit-/Pausen-Zähler, unlesbare Strecken, Punkte- und Uhr-Korrekturen, Verlaufs-Liste (CSV/JSON) zum Synchronisieren. Kosten der Uhr-Suche stehen in `step()` in `decodeClockFull`; Grundregel: ein Umweg (Zähler) darf nie billiger sein als das Gleiche mit der Spieluhr, sonst „erklärt“ die Suche echte Spielzeit als Zähler. Diagnose: `tests/halle.test.mjs <seed> <rauschen>`, `DBG=1` zeigt Verlaufszeilen. Achtung: der Generator liest Seed/Rauschen aus `process.argv`.
 - **Neue Struktur** (04.12.): Start · Team · Einzelspieler · Hilfe, Spiele nach Mannschaft, Trainings nach Spieler mit Spielerprofil. Mit Beispieldaten im lokalen Modus (Playwright, Handy + PC) geprüft. Startseite war vorher `renderGames` in `games.js` – jetzt `home.js`; `games.js` enthält die gemeinsamen Bausteine + Team-Bereich.
 - **Wurftraining mit KI** eingebaut (siehe CHANGELOG). Mit künstlichen Bahnen und zwei künstlichen Testvideos getestet (48/48); mit echten Würfen in der Halle **noch nicht** → Niclas testet am Handy. Simulation der Pipeline ohne Browser: Videoframes mit ffmpeg als RGBA einlesen, Ausschnitt 192×192, `estimateShift` + `findBallBlobs` + `pickBall` + `ShotTracker`.
 - Sicherheit für das öffentliche Repo erledigt (30.11.).
@@ -9,7 +10,7 @@
 1. Wurftraining in der Halle testen: Erkennung prüfen, ggf. `DEFAULTS` in `src/core/shotlogic.js` (Toleranz, Wartezeiten, `armScore`) oder `isBallColor` in `src/core/motionball.js` (Ballfarbe bei Hallenlicht) nachjustieren. Am besten ein echtes Wurfvideo von Niclas als Testdatei nehmen.
 2. Idee: Wurfposition aus dem Skelett (Füße, `form.spot`) auf ein Halbfeld abbilden → Wurfkarte.
 3. Idee: Seite „Spieler-Einfluss & beste Fünfer“ aus vorhandenen Boxscore-Daten.
-4. Neu scannen mit aktueller Version → Genauigkeit im Scan-Tab; Originalvideo-Ausschnitt + Korrekturen → Ziffern-Netz nachtrainieren.
+4. Neu scannen mit aktueller Version → Genauigkeit im Scan-Tab, Verlauf-CSV prüfen (Auszeiten, Viertel, Minuten). Originalvideo-Ausschnitt + Korrekturen → Ziffern-Netz nachtrainieren (bringt am meisten für noch bessere Einzelbilder).
 5. Optional: `supabase/teams.sql` ausführen. Spieler-Tracking (NVIDIA) – Entscheidung bei Niclas.
 6. Alte Commits enthalten noch echte Spielernamen (nur durch Repo neu anlegen entfernbar) – Entscheidung bei Niclas.
 

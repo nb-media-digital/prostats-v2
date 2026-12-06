@@ -35,7 +35,7 @@ Drei Grundsätze gelten für jede Funktion:
 
 | Bereich | Was es macht | Reifegrad | Woran geprüft |
 |---|---|---|---|
-| **Anzeigetafel auslesen** (automatisch) | Liest Punkte, Spieluhr, Viertel und Teamfouls aus dem Spielvideo, macht daraus einen sauberen Spielverlauf | ✅ | Echter Hallen-Clip (175 s): Heim 100 %, Gast 98–100 %, Uhr ~99 % sekundengenau, alle Körbe gefunden. Ganzes simuliertes Spiel: Punkte 99,8 % / 97 %, keine falschen Rücksprünge |
+| **Anzeigetafel auslesen** (automatisch) | Liest Punkte, Spieluhr, Viertel und Teamfouls aus dem Spielvideo, macht daraus einen sauberen Spielverlauf | ✅ | Echter Hallen-Clip (175 s): Heim 100 %, Gast 98–100 %, Uhr ~99 % sekundengenau, alle Körbe gefunden. Simuliertes Spiel mit Auszeit-Zählern, dunkler Tafel, Korrekturen, verschobener Kamera: Punkte 98–100 %, echte Spielzeit 97–99 % (±1 s), Auszeiten fast alle, Korrekturen erkannt, keine falschen Rücksprünge. Verlaufs-Liste (CSV/JSON) zum Synchronisieren |
 | Ziffern-Netz | Eigenes kleines neuronales Netz für LED-Ziffern, lernt Korrekturen der eigenen Tafel | ✅ | Validierung 98,3 %; 297/300 künstliche Ziffern |
 | PaddleOCR-Zweitmeinung | Großes fertiges Texterkennungs-Modell für unsichere Stellen | ✅ | Im Browser unter den Sicherheitsregeln geprüft |
 | Kamera-Ausgleich (Tafel) | Findet die Tafel wieder, wenn das Stativ verrutscht | ✅ | Test mit verschobenen Bildern |
@@ -81,7 +81,7 @@ Aus einem Spiel geht „Zurück“ in den Team-Bereich, aus einem Wurftraining i
 Für ein fertiges Spielvideo, in dem die Anzeigetafel zu sehen ist. Vier Schritte, rechts als Reiter:
 
 1. **Anzeigetafel** – Rahmen um Punkte Heim/Gast, Uhr und Viertel ziehen oder „Ganze Tafel markieren“ (die App findet die Felder selbst, weil sich Ziffern im Lauf des Spiels ändern, Beschriftungen nicht). Die App probiert 64 Einstellungen und sucht die festen Ziffernplätze. **„20 Stellen prüfen“** liest quer durchs Video; Fehler an Ort und Stelle korrigieren und **Merken** – so lernt die Erkennung diese Tafel. Als **Hallen-Vorlage** speichern, dann ist alles beim nächsten Spiel in derselben Halle schon da.
-2. **Scan** – Video läuft mit bis zu 16-facher Geschwindigkeit, auf Wunsch in bis zu 4 Spuren gleichzeitig (64×), die Tafel wird ein- bis zweimal pro Sekunde gelesen (2 h Video ≈ 10–30 min). Pausieren und weitermachen geht. Kamera-Ausgleich, falls das Stativ verrutscht. Unsichere Stellen fragt die App zusätzlich bei PaddleOCR nach. Der **Verlauf** (Viterbi-Suche) glaubt nie einem Einzelbild: Punkte steigen nur in Schritten von 1–3, die Uhr läuft runter, steht oder zählt hoch (Pause/Auszeit), letzte Minute als „55.2“. Mit Play-by-Play misst der Scan seine **Genauigkeit**.
+2. **Scan** – Video läuft mit bis zu 16-facher Geschwindigkeit, auf Wunsch in bis zu 4 Spuren gleichzeitig (64×), die Tafel wird ein- bis zweimal pro Sekunde gelesen (2 h Video ≈ 10–30 min). Pausieren und weitermachen geht. Kamera-Ausgleich, falls das Stativ verrutscht. Unsichere Stellen fragt die App zusätzlich bei PaddleOCR nach. Der **Verlauf** (Viterbi-Suche) glaubt nie einem Einzelbild: Punkte steigen nur in Schritten von 1–3 (zurück nur als einzelne Korrektur des Kampfgerichts), die Uhr läuft runter oder steht; zeigt die Tafel bei Auszeit/Pause einen Zähler (hoch, runter oder dunkel), merkt sich die Suche die Spielzeit und erwartet die Rückkehr genau dorthin. Unlesbare Stellen (Kamera verschoben) zählen nicht und werden als „unlesbar“ markiert. Letzte Minute als „55.2“. Mit Play-by-Play misst der Scan seine **Genauigkeit**. **Verlauf als CSV/JSON**: eine Zeile je Ereignis mit Videozeit, Viertel, Spieluhr, gespielter Zeit und Stand – zum Synchronisieren mit Play-by-Play, Statistik und Video.
 3. **Spielbericht** – TeamSL-PDF hochladen *oder* eine Bildschirmaufnahme der Play-by-Play-Liste aus der Spiel-App (wird im Browser mit Tesseract gelesen). Optional – ohne Bericht fehlen nur die Namen.
 4. **Körbe** – „Abgleichen“: Jeder Korb bekommt Videozeit (ein Klick spielt die Szene) und Spieler. Gelbe Einträge prüfen. **Boxscore**, **Highlights** (Filter, Clip-Folge), Export JSON/CSV. „Hier stimmt der Stand nicht“ nagelt den Verlauf fest, bringt der Erkennung die Ziffern bei und sammelt das Bild als Trainingsbeispiel (exportierbar).
 
@@ -278,6 +278,7 @@ Modelle werden beim ersten Mal geladen und im Browser-Cache gehalten.
 ### 6.5 Export-Formate (Schnittstelle zu V1)
 
 - **Körbe:** `prostats-v2/koerbe`, Version 1, Liste `koerbe`. Jeder Eintrag: `team`, `videozeit_s`, `viertel`, `spieluhr`, `trikot`, `name`, `punkte`, `freiwurf_daneben`, `stand`, `status`.
+- **Verlauf (Anzeigetafel):** `prostats-v2/verlauf`, Version 1, Liste `zeilen`. Jede Zeile: `videozeit_s`, `videozeit`, `viertel`, `spieluhr` (Restzeit, auch während Auszeit-Zähler), `spielzeit_s`/`spielzeit` (gespielt seit Spielbeginn), `heim`, `gast`, `fouls_heim`, `fouls_gast`, `ereignis` (`start|korb|korrektur|auszeit|auszeit-ende|pause|pause-ende|viertel|uhr-korrektur|unlesbar|lesbar|minute|ende`), `team`, `punkte`, `info`. CSV mit `;`.
 - **Mitzählen:** Protokoll als CSV.
 - **Wurftraining:** CSV mit Nr, Treffer, Position, Erkannt (KI/Hand), Unsicher, Videozeit, Uhrzeit, Ellbogen, Knie, Abwurfwinkel.
 - **Trainingsdaten:** gesammelte Korrekturen als JSON zum Nachtrainieren des Ziffern-Netzes.
@@ -339,7 +340,8 @@ Alle Tests laufen mit `node`, ohne Browser:
 | `node tests/synth.test.mjs` | Ziffern-Erkennung an künstlichen Tafeln | 297/300 |
 | `node tests/net.test.mjs` | Netz an echten Ausschnitten (20-Stellen-Check), Einzelbild | 27/40 je Einzelbild; im Verlauf 99–100 % |
 | `node tests/timeline.test.mjs` | Verlauf aus fehlerhaften Ablesungen | 66/66 Körbe, Uhr 99 % |
-| `node tests/game.test.mjs` | Ganzes simuliertes Spiel inkl. Auszeiten, Pausen, verschobener Kamera | Punkte 99,8 % / 97 %, Uhr 90 %, Auszeiten 4/8 |
+| `node tests/game.test.mjs` | Ganzes simuliertes Spiel inkl. Auszeiten, Pausen, verschobener Kamera | Punkte 99,8 % / 97 %, Uhr 93 %, Auszeiten 8/8 |
+| `node tests/halle.test.mjs [seed] [rauschen]` | Hartes simuliertes Spiel: Auszeit-Zähler hoch/runter/dunkel, 2:00-Pausen-Zähler, Punkte- und Uhr-Korrekturen, verschobene Kamera, Verlaufs-Liste | Punkte 98–100 %, Spielzeit 97–99 % ±1 s, Korrekturen alle, 0 falsche Rücksprünge |
 | `node tests/stabilize.test.mjs` | Kamera-Ausgleich | OK |
 | `node tests/report.test.mjs tests/fixtures/words.json tests/fixtures/ref.json tests/fixtures/bericht.pdf.truth.json` | Bericht-Parser = Python-Original | OK |
 | `node tests/match.test.mjs tests/fixtures/words.json` | Abgleich Video ↔ Bericht | 51/51 |
@@ -385,7 +387,7 @@ Reine statische Seite. **Cloudflare Pages:** Repo verbinden, Framework *None*, B
 
 - **Wurftraining** ist nur mit künstlichen Videos geprüft. Hallenlicht, Trikotfarben (orange!) und weit entfernte Körbe können die Erkennung stören – dann ✓/✗ von Hand und Rückmeldung.
 - **Hintergrund-Tabs:** Chrome bremst Tabs, die nicht sichtbar sind (Bildschleife ~1×/s). Dann erkennt die Wurf-KI nichts. Am Handy mit offenem Bildschirm kein Problem.
-- **Tafel-Scan:** Die Spieluhr ist im simulierten Spiel nur zu 90 % sekundengenau, Auszeiten werden nicht immer erkannt (4/8). Punkte sind die Stärke.
+- **Tafel-Scan:** Einzelne Fehllesungen genau an typischen Zähler-Startwerten (1:00, 2:00) können selten eine Auszeit vortäuschen; Körbe während unlesbarer Tafel haben keine genaue Zeit. Geprüft bisher nur an Simulation + 175-s-Clip – ein ganzes echtes Spiel steht noch aus.
 - **Kamera muss fest stehen**, sonst verrutschen Rahmen (der Kamera-Ausgleich hilft bei kleinen Verschiebungen).
 - **Aufnahme-Format** hängt vom Browser ab (MP4 auf iPhone/Safari, sonst oft WebM).
 - Aufnahmen liegen nur auf dem Gerät und gehen beim Schließen der Seite verloren, wenn sie nicht gesichert wurden.
