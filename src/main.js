@@ -5,7 +5,8 @@ import { renderLogin } from './views/login.js';
 import { renderTeamArea } from './views/games.js';
 import { renderGame } from './views/game.js';
 import { renderLive } from './views/live.js';
-import { renderTeams } from './views/teams.js';
+import { renderVerein } from './views/verein.js';
+import { renderOnboarding } from './views/onboarding.js';
 import { renderRemote } from './views/remote.js';
 import { renderShots } from './views/shots.js';
 import { renderHome } from './views/home.js';
@@ -41,7 +42,9 @@ async function route() {
       const w = location.hash.match(/^#\/wurf\/([\w-]+)/);
       if (w) view = await renderShots(host, w[1]);
       else if (l) view = await renderLive(host, l[2], l[1] === 'zaehlen' ? 'video' : 'kamera');
-      else if (location.hash.startsWith('#/teams')) view = await renderTeams(host, session);
+      else if (location.hash.startsWith('#/teams')) { history.replaceState(null, '', '#/verein?tab=teams'); view = await renderVerein(host, session); }   // alte Adresse
+      else if (location.hash.startsWith('#/verein')) view = await renderVerein(host, session);
+      else if (location.hash.startsWith('#/willkommen')) view = await renderOnboarding(host, session);
       else if (m) view = await renderGame(host, m[1], session);
       else if (/^#\/team\b/.test(location.hash)) view = await renderTeamArea(host, session);
       else if (/^#\/einzel\b/.test(location.hash)) view = await renderEinzel(host, session);
