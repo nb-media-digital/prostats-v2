@@ -587,3 +587,15 @@ body.onb-open .bottomnav { display: none; }
 .import-btn:hover { border-style: solid; }
 .import-ico { font-size: 22px; flex: none; }
 .onb-top .link-btn { font-size: 13px; color: var(--muted); min-height: 44px; padding: 0 4px; }
+
+/* Logos */
+.club-logo { width: 52px; height: 52px; object-fit: contain; border-radius: 12px; background: var(--panel3); flex: none; }
+.club-logo.sm { width: 40px; height: 40px; border-radius: 10px; }
+.logo-row { gap: 10px; align-items: center; }
+.logo-prev { min-width: 52px; display: inline-flex; align-items: center; }
+/* Gegneranalyse */
+.scout-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.scout-tile { padding: 12px; border-radius: 14px; background: var(--panel2); }
+.scout-v { font-family: var(--display); font-size: 24px; font-weight: 600; }
+.scout-insight { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border-radius: 14px; background: var(--panel2); line-height: 1.45; }
+td .gleich { color: var(--accent); } td .anders { color: var(--warn); }

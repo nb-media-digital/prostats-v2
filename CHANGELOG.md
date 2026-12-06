@@ -2,6 +2,12 @@
 
 Neueste oben. Format: Datum – Version – was sich für Niclas ändert.
 
+## 2026-12-06 (5) – Bilder lesen repariert, Gegneranalyse, Vereinslogo, Play-by-Play Bild für Bild
+- **Fehler behoben: Foto/Screenshot einer Kaderliste wurde nicht gelesen** („keine Namen erkannt“). Ursache: Tesseract im Browser stolpert über Tabellenlinien und farbige Zeilen. Neu `src/core/ocrprep.js`: Text gegen den lokalen Hintergrund schwarz/weiß, lange Linien entfernen, dunkles Design umkehren, vergrößern; mehrere Versuche, bestes Ergebnis zählt. Reste von Linien („|“, „/“) werden ignoriert. Auf der Live-Seite mit dem echten Screenshot geprüft: 18/18 Namen.
+- **Gegneranalyse** (`#/gegner/<id>`, `src/views/scout.js`, `src/core/scout.js`, Verein → Gegner → „🔎 Analysieren“): Daten füttern – Spielberichte (PDF, mehrere), Fotos/Screenshots (DBB-App, basketball-bund.net), eingefügter Text, CSV/Textdatei, eigene Spiele mit Spielbericht. Erkennt selbst Ergebnisse, Tabelle, Spielerstatistik. Auswertung mit festen Regeln (ohne KI-Schlüssel): Bilanz, Punkte pro Spiel, Heim/Auswärts, hohe Siege/Niederlagen, enge Spiele, Form, je Tabellenregion und gegen Teams auf eigener Höhe, bester Spieler, Abhängigkeit von wenigen, Dreier, Zweier-Anteil, Freiwurfquote (schwache/sichere Werfer), Foulgefährdete, „zuletzt stark“, Viertel. Gespeichert beim Gegner (`scout`). Test `tests/scout.test.mjs`.
+- **Logos** für Verein und Gegner (auf dem Gerät auf 192 px verkleinert, als Daten-URL gespeichert).
+- **Play-by-Play-Aufnahme:** Leser geht jetzt **Bild für Bild** durch das Video (Springen statt Echtzeit) mit anpassender Schrittweite; bei schnellem Scrollen bis zum Einzelbild zurück (`Stitcher.probe`). Noch nicht mit einer echten Aufnahme im Browser geprüft.
+
 ## 2026-12-06 (4) – Kaderliste per Screenshot: Vor- und Nachname richtig
 - Texterkennung nutzt jetzt die **Position jedes Wortes** (`ocrToLines`): Spalten einer Tabelle (z. B. „Nachname | Vorname“ von der Verbandsseite) bleiben getrennt, Doppelnamen bleiben zusammen („Maroto Rodeiro | Rodrigo Florencio“ wurde vorher auf zwei Zeilen verteilt).
 - **Kopfzeile erkennen** (`headerRoles`): „Nachname/Vorname“, „Name/Vorname“, „Nr/Name/Vorname/Jahrgang“, auch mit Sortier-Pfeilen oder auf zwei Zeilen verteilt → Spalten werden richtig zugeordnet, Name als „Vorname Nachname“.

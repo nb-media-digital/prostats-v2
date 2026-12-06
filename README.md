@@ -48,6 +48,7 @@ Drei Grundsätze gelten für jede Funktion:
 | **Video anschauen & eintragen** | Fertiges Video abspielen und Aktionen mit Videozeit antippen | 🟡 | Logik-Tests, im Browser |
 | **Onboarding** | Erster Start: Team, Einzelspieler oder beides → Verein, Heimhalle, Mannschaft mit Jahrgang, Kader → erstes Video mit KI analysieren | 🟡 | Lokal im Browser (Handy, Tablet, PC) |
 | **Kader automatisch** | Aus Spielbericht-PDF, Foto/Screenshot (Texterkennung) oder kopierter Verbandsliste; Spieler ohne Nummer bekommen sie aus dem ersten Spielbericht | 🟡 | Logik am echten Bericht-Beispiel + Listen-Formate; PDF/Foto im Browser noch nicht |
+| **Gegneranalyse** | Daten füttern (Spielberichte, Screenshots, Listen, CSV, eigene Spiele) → Bilanz, bester Spieler, Dreier, Freiwürfe, hohe Siege/Niederlagen, Form, Tabellenregionen, Viertel | 🟡 | Logik-Tests (`scout.test.mjs`), lokal im Browser |
 | **Verein & Voreinstellungen** | Verein → Mannschaften (Jahrgang, Liga) → Kader mit fester Nummer; Hallen mit Anzeigetafel, Spielfeld, Kamera; Gegner frei oder mit gemerktem Kader. Neues Spiel übernimmt alles, Spielbericht wird über die Nummer mit dem Kader abgeglichen | 🟡 | Logik-Tests (`club.test.mjs`), lokal im Browser (Handy + PC) |
 | **Mannschaften & Kader** | Spieler nach jedem Korb antippen, erweiterte Statistik | 🟡 | Logik-Tests, im Browser |
 | **Fernbedienung** | Zweites Handy steuert den Spielstand (QR-Code, ohne Login) | 🟡 | Im Browser mit zwei Fenstern |
@@ -222,6 +223,8 @@ src/core/   (Logik ohne Oberfläche, mit node testbar)
   boxscore.js                 Minuten, Plus/Minus, Würfe, Fouls
   gameopts.js                 Heim/Gast-Zuordnung zwischen Tafel und Bericht
   livestate.js                Mitzählen: Stand, Fouls, Viertel, Uhr, Kader, Statistik, Wechsel, Protokoll, Rückgängig
+  scout.js                    Gegneranalyse: Daten lesen und mit Regeln auswerten
+  ocrprep.js                  Bilder für die Texterkennung aufbereiten (Linien weg, schwarz/weiß)
   club.js                     Verein: Namen, Kader-Abgleich über die Nummer, Tafel aus der Halle, Spiel-Vorbelegung
   board-draw.js               Spielstand-Einblendung (Vorschau und Aufnahme, 3 Vorlagen)
   vision.js                   MediaPipe: Ball-Erkennung + Skelett (Modelle mit Prüfsumme)
@@ -360,6 +363,7 @@ Alle Tests laufen mit `node`, ohne Browser:
 | `node tests/pbp.test.mjs` | Play-by-Play-Auswertung | 231 Aktionen, Endstand stimmt |
 | `node tests/boxscore.test.mjs` | Minuten, Plus/Minus, Würfe | OK |
 | `node tests/live.test.mjs` | Mitzählen, Kader, Statistik | OK |
+| `node tests/scout.test.mjs` | Gegneranalyse: Ergebnisliste, Tabelle, Spielerstatistik, Spielbericht, Auswertung | alle bestanden |
 | `node tests/club.test.mjs` | Verein: Namen, Kader-Abgleich über die Nummer, Zusammenführen, Tafel aus der Halle, Spiel-Vorbelegung | alle bestanden |
 | `node tests/shots.test.mjs` | Wurf-Erkennung (Treffer, kurz, lang, Ring raus, Brett rein, Airball, Aussetzer, Wurfform, Bewegung/Farbe, Wackeln) | alle bestanden |
 
