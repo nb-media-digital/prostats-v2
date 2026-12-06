@@ -7,13 +7,15 @@ import { h, clear, toast } from '../ui/dom.js';
 import { pdfWords } from '../core/pdf-words.js';
 import { parseReport } from '../core/report-parse.js';
 import { loadLib } from '../core/cdn.js';
-import { teamsFromReport, guessOwnKey, reportClass, parseRosterSmart } from '../core/club.js';
+import { teamsFromReport, guessOwnKey, reportClass, parseRosterSmart, ocrToLines } from '../core/club.js';
 
 /** names: Vereins-/Mannschaftsnamen, um im Spielbericht das eigene Team zu finden. */
-export function kaderImport({ names = [], onPlayers, compact = false }) {
+export function kaderImport({ names = [], onPlayers, onSwap = null, compact = false }) {
   const pdf = h('input', { type: 'file', accept: 'application/pdf,.pdf', style: { display: 'none' } });
   const img = h('input', { type: 'file', accept: 'image/*', multiple: true, style: { display: 'none' } });
   const status = h('div', { class: 'small muted', role: 'status', 'aria-live': 'polite' });
+  const swapHost = h('div');
+  let last = [];
   const choose = h('div', { class: 'stack' });
   const pasteBox = h('div', { class: 'stack', style: { display: 'none' } });
   const ta = h('textarea', { rows: 6, placeholder: 'Liste hier einfügen, z. B. von basketball-bund.net kopiert:\nMuster, Max   12.03.2010\n7 Tom Beispiel\n#13 | Huber, Jonas | 2011' });
@@ -29,7 +31,18 @@ export function kaderImport({ names = [], onPlayers, compact = false }) {
   function done(players, info) {
     const without = players.filter((p) => p.nr === null).length;
     status.textContent = `${players.length} Spieler erkannt${without ? ` – ${without} ohne Nummer (Nummer eintragen oder sie kommt mit dem ersten Spielbericht)` : ''}. Bitte kurz prüfen.`;
+    last = players;
     onPlayers(players, info);
+    // Vor-/Nachname vertauscht? (Liste ohne Kopfzeile: "Huber Jonas" lässt sich nicht sicher zuordnen)
+    clear(swapHost);
+    if (onSwap && info.source !== 'bericht' && players.some((p) => p.name.includes(' '))) {
+      swapHost.append(h('button', { class: 'btn sm', type: 'button', onClick: () => {
+        const pairs = last.map((p) => ({ from: p.name, to: swapName(p) }));
+        last = last.map((p) => ({ ...p, name: swapName(p), vor: p.nach, nach: p.vor }));
+        onSwap(pairs);
+        toast('Vor- und Nachname getauscht.', 'ok');
+      } }, '↔ Vor- und Nachname tauschen'));
+    }
   }
 
   // ---- Spielbericht / Liste als PDF ----
@@ -75,7 +88,10 @@ export function kaderImport({ names = [], onPlayers, compact = false }) {
       for (let i = 0; i < files.length; i++) {
         status.textContent = `Lese Bild ${i + 1}/${files.length} …`;
         const r = await worker.recognize(await prepImage(files[i]));
-        text += `\n${r.data.text}`;
+        // Mit Wortpositionen: Spalten (z. B. „Nachname | Vorname“) bleiben getrennt, Doppelnamen bleiben zusammen
+        const words = r.data.words?.length ? r.data.words : (r.data.blocks || []).flatMap((b) => b.paragraphs || []).flatMap((pa) => pa.lines || []).flatMap((l) => l.words || []);
+        const lines = words.length ? ocrToLines(words) : [];
+        text += `\n${lines.length ? lines.join('\n') : r.data.text}`;
       }
       const ps = parseRosterSmart(text);
       if (!ps.length) { status.textContent = 'Auf dem Bild wurden keine Namen erkannt. Tipp: Liste gerade und formatfüllend fotografieren oder einen Screenshot nehmen.'; return; }
@@ -93,7 +109,14 @@ export function kaderImport({ names = [], onPlayers, compact = false }) {
       btn('📄', 'Aus Spielbericht', 'TeamSL-PDF – beide Teams werden gelesen', () => pdf.click()),
       btn('📷', 'Foto / Screenshot', 'Kaderliste, Verbandsseite, Bogen', () => img.click()),
       btn('📋', 'Liste einfügen', 'z. B. von basketball-bund.net kopiert', () => { pasteBox.style.display = ''; ta.focus(); })),
-    pdf, img, pasteBox, choose, status);
+    pdf, img, pasteBox, choose, status, swapHost);
+}
+
+/** "Noah Adler" ↔ "Adler Noah" (mit bekannten Teilen, sonst letztes Wort nach vorn). */
+function swapName(p) {
+  if (p.vor && p.nach) return `${p.nach} ${p.vor}`;
+  const w = p.name.split(' ');
+  return w.length < 2 ? p.name : `${w.slice(1).join(' ')} ${w[0]}`;
 }
 
 /** PDF-Wörter → Textzeilen (gleiche Höhe = gleiche Zeile, große Lücke = Tab). */

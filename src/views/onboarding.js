@@ -106,7 +106,7 @@ export async function renderOnboarding(root) {
 
     kader: () => {
       const roster = rosterEditor(S.team?.players || [], { details: true, empty: 3, pending: S.team?.ohneNr || [] });
-      const importer = kaderImport({ names: [S.club?.name, S.club?.short, S.team?.short].filter(Boolean), onPlayers: (ps) => roster.addPlayers(ps) });
+      const importer = kaderImport({ names: [S.club?.name, S.club?.short, S.team?.short].filter(Boolean), onPlayers: (ps) => roster.addPlayers(ps), onSwap: (pairs) => roster.renamePlayers(pairs) });
       return frame(`Kader ${S.team?.short || ''}`.trim(), 'Lass ihn erstellen: aus einem Spielbericht, einem Foto/Screenshot der Kaderliste (z. B. vom Verband) oder einer kopierten Liste. Jeder Spieler behält seine Nummer – so ordnet die App die Körbe aus dem Spielbericht zu.',
         h('div', { class: 'stack' }, importer, roster.el),
         [h('button', { class: 'btn primary', type: 'button', onClick: async () => {

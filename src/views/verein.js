@@ -124,7 +124,7 @@ export async function renderVerein(root, session) {
     const importer = kaderImport({ names: [V.club?.name, V.club?.short, short.value].filter(Boolean), onPlayers: (ps, info) => {
       roster.addPlayers(ps);
       if (info.klasse && !short.value.trim()) { short.value = info.klasse; upd(); }
-    } });
+    }, onSwap: (pairs) => roster.renamePlayers(pairs) });
     return h('form', { class: 'card stack', onSubmit: async (e) => {
       e.preventDefault();
       const name = teamFullName(V.club, short.value);
@@ -254,7 +254,7 @@ export async function renderVerein(root, session) {
     let mode = o.mode || 'frei';
     const rosterWrap = h('div', { class: 'stack' });
     const roster = rosterEditor(o.players, { details: false, empty: 0 });
-    const oppImporter = kaderImport({ names: [o.name].filter(Boolean), compact: true, onPlayers: (ps) => roster.addPlayers(ps) });
+    const oppImporter = kaderImport({ names: [o.name].filter(Boolean), compact: true, onPlayers: (ps) => roster.addPlayers(ps), onSwap: (pairs) => roster.renamePlayers(pairs) });
     const modeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Speicherart' });
     const renderMode = () => {
       clear(modeSeg).append(...[['frei', 'Frei'], ['kader', 'Kader merken']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': String(mode === k), onClick: () => { mode = k; renderMode(); } }, l)));
@@ -359,8 +359,16 @@ export function rosterEditor(players, { details = true, empty = 5, pending = [] 
     });
     return [...out, ...parseRosterSmart(paste.value)];
   };
+  /** Namen umbenennen (z. B. nach „Vor- und Nachname tauschen“): [{ from, to }] */
+  function renamePlayers(pairs) {
+    for (const r of rows.children) {
+      const inp = r.querySelectorAll('input');
+      const hit = pairs.find((x) => x.from === inp[1].value.trim());
+      if (hit) inp[1].value = hit.to;
+    }
+  }
   return {
-    el, addPlayers,
+    el, addPlayers, renamePlayers,
     /** Spieler ohne Nummer (Name eingetragen) – kommen mit dem ersten Spielbericht. */
     pending: () => all().filter((p) => p.nr === null && p.name).map(({ nr, spiele, ...rest }) => rest),
     read() {
