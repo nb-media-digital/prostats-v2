@@ -2,6 +2,12 @@
 
 Neueste oben. Format: Datum – Version – was sich für Niclas ändert.
 
+## 2026-12-06 (4) – Kaderliste per Screenshot: Vor- und Nachname richtig
+- Texterkennung nutzt jetzt die **Position jedes Wortes** (`ocrToLines`): Spalten einer Tabelle (z. B. „Nachname | Vorname“ von der Verbandsseite) bleiben getrennt, Doppelnamen bleiben zusammen („Maroto Rodeiro | Rodrigo Florencio“ wurde vorher auf zwei Zeilen verteilt).
+- **Kopfzeile erkennen** (`headerRoles`): „Nachname/Vorname“, „Name/Vorname“, „Nr/Name/Vorname/Jahrgang“, auch mit Sortier-Pfeilen oder auf zwei Zeilen verteilt → Spalten werden richtig zugeordnet, Name als „Vorname Nachname“.
+- Ohne Kopfzeile ist die Reihenfolge nicht sicher: Knopf **„↔ Vor- und Nachname tauschen“** nach dem Erkennen.
+- Geprüft mit einem echten Screenshot (18 Spieler, Tesseract 5 wie in der App): alle richtig, inkl. zwei Vornamen und Doppel-Nachname. Testdaten anonymisiert (`tests/fixtures/ocr_kaderliste.json`).
+
 ## 2026-12-06 (3) – Onboarding, Kader automatisch, KI zuerst
 - **Onboarding** beim ersten Start (`#/willkommen`, `src/views/onboarding.js`): Willkommen („Die KI trägt ein – du bestätigst“) → Wofür? **Trainer/Team, Einzelspieler oder beides** → Verein + **Heimhalle** → Mannschaft + **Jahrgang** → Kader → Fertig mit „Erstes Spielvideo mit KI analysieren“. Einzelspieler: Name, Jahrgang, Trainingshalle. Jeder Schritt speichert sofort, „Später einrichten“ geht immer. Handy, Tablet und PC.
 - **Kader automatisch erstellen** (`src/views/kaderimport.js`) – im Onboarding und in Verein → Mannschaft/Gegner:
