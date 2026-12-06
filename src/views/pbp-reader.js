@@ -63,16 +63,18 @@ export async function readPbpVideo(file, { onProgress = () => {}, preview = null
   let ocrRunning = null;
   const kick = () => { if (!ocrRunning) ocrRunning = runOcr().finally(() => { ocrRunning = null; if (queue.length) kick(); }); };
 
-  const onFrame = () => {
-    // erst das ganze Bild in voller Aufloesung festhalten, dann daraus verkleinern: so passen Zerlegung und
-    // Ausschnitte immer zum selben Bild (das Video laeuft waehrenddessen weiter)
+  // Aktuelles Bild festhalten und in Karten zerlegen (noch nichts uebernehmen)
+  const grab = () => {
     bctx.drawImage(video, 0, 0, VW, VH);
     wctx.drawImage(big, 0, 0, W, H);
     const img = wctx.getImageData(0, 0, W, H);
     const seg = segmentFrame(img);
-    const items = seg.items
+    return seg.items
       .filter((it) => !it.cut && !(it.kind === 'sep' && (it.y0 <= seg.list[0] + 3 || it.y1 >= seg.list[1] - 3)))
       .map((it) => ({ ...it, fp: fingerprint(img, it.y0, it.y1) }));
+  };
+  // Karten uebernehmen; neue Karten aus dem festgehaltenen Bild ausschneiden und lesen lassen
+  const commit = (items) => {
     const neu = st.add(items);
     if (!neu.length) return;
     for (const { index, item } of neu) {
@@ -84,21 +86,39 @@ export async function readPbpVideo(file, { onProgress = () => {}, preview = null
     kick();
   };
 
-  onProgress({ phase: 'Spiele die Aufnahme ab …' });
-  video.playbackRate = 1;
-  await new Promise((resolve) => {
-    const tick = () => {
-      if (signal.stop || video.ended) { resolve(); return; }
-      try { onFrame(); } catch (err) { console.error(err); }
-      onProgress({ phase: 'Spiele die Aufnahme ab …', done: ocrDone, total: ocrTotal, cards: st.list.length, t: video.currentTime, dur: video.duration });
-      video.requestVideoFrameCallback(tick);
-    };
-    video.requestVideoFrameCallback(tick);
-    video.addEventListener('ended', () => resolve(), { once: true });
-    video.play().catch(resolve);
+  // Bild fuer Bild durch die Aufnahme springen statt in Echtzeit abspielen: so geht kein Bild verloren, egal wie
+  // schnell gescrollt wird oder wie langsam das Geraet ist. Schrittweite passt sich an: steht die Liste, grosse
+  // Schritte; kommen viele neue Karten auf einmal (schnelles Scrollen), zurueck und in Einzelbildern weiter.
+  onProgress({ phase: 'Gehe die Aufnahme Bild für Bild durch …' });
+  const dur = Number.isFinite(video.duration) ? video.duration : 0;
+  const seekTo = (t) => new Promise((resolve) => {
+    let done = false;
+    const fin = () => { if (done) return; done = true; video.removeEventListener('seeked', fin); resolve(); };
+    video.addEventListener('seeked', fin);
+    setTimeout(fin, 2500);                                   // falls der Browser kein "seeked" meldet
+    video.currentTime = Math.min(t, Math.max(0, dur - 0.01));
   });
-  // letztes Bild noch einmal (Ende der Liste)
-  try { onFrame(); } catch { /* egal */ }
+  const MIN = 1 / 30, MAX = 0.3;
+  let t = 0, lastT = -1, dt = 0.1, steps = 0;
+  while (t <= dur && !signal.stop) {
+    await seekTo(t);
+    let items = [];
+    try { items = grab(); } catch (err) { console.error(err); }
+    const p = st.probe(items);
+    const gap = t - lastT;
+    // zu wenig Ueberlappung mit dem letzten uebernommenen Bild -> feiner nachsehen (bis zum Einzelbild)
+    if (lastT >= 0 && items.length && (!p.ok || p.overlap < Math.min(2, items.length)) && gap > MIN * 1.5) {
+      dt = Math.max(MIN, gap / 3);
+      t = lastT + dt;
+      continue;
+    }
+    try { commit(items); } catch (err) { console.error(err); }
+    lastT = t;
+    dt = p.neu >= 2 ? Math.max(MIN, dt / 2) : p.neu === 0 ? Math.min(MAX, dt * 1.5) : dt;
+    if (t >= dur) break;
+    t = Math.min(dur, t + dt);
+    if (++steps % 5 === 0) onProgress({ phase: 'Gehe die Aufnahme Bild für Bild durch …', done: ocrDone, total: ocrTotal, cards: st.list.length, t, dur });
+  }
   while (queue.length || ocrRunning) { kick(); await ocrRunning; }
   await Promise.all([txt.terminate(), num.terminate()]);
   video.pause(); video.removeAttribute('src'); video.load(); video.remove();

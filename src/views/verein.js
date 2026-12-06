@@ -36,7 +36,7 @@ export async function renderVerein(root, session) {
       return;
     }
     clubHost.append(h('div', { class: 'card club-card' },
-      h('span', { class: 'club-badge', style: { background: c.color || 'var(--panel3)' } }, c.short || initials(c.name)),
+      c.logo ? h('img', { class: 'club-logo', src: c.logo, alt: `Logo ${c.name}` }) : h('span', { class: 'club-badge', style: { background: c.color || 'var(--panel3)' } }, c.short || initials(c.name)),
       h('div', { class: 'club-main' }, h('div', { class: 'club-name' }, c.name), h('div', { class: 'muted small' }, ['Basketball', c.saison ? `Saison ${c.saison}` : null, `${V.teams.length} ${V.teams.length === 1 ? 'Mannschaft' : 'Mannschaften'}`].filter(Boolean).join(' · '))),
       h('button', { class: 'btn sm ghost', onClick: () => { clear(clubHost).append(clubForm(c)); } }, 'Bearbeiten')));
   }
@@ -46,10 +46,11 @@ export async function renderVerein(root, session) {
     const short = h('input', { type: 'text', value: c?.short || '', placeholder: 'z. B. TSV', maxlength: 6 });
     const color = h('input', { type: 'color', value: c?.color || '#6EE7B7' });
     const saison = h('input', { type: 'text', value: c?.saison || '', placeholder: 'z. B. 25/26' });
+    const logo = logoPicker(c?.logo || null);
     return h('form', { class: 'card stack', onSubmit: async (e) => {
       e.preventDefault();
       try {
-        const saved = await store.club.save({ ...(c || {}), name: name.value, short: short.value.trim(), color: color.value, saison: saison.value.trim() });
+        const saved = await store.club.save({ ...(c || {}), name: name.value, short: short.value.trim(), color: color.value, saison: saison.value.trim(), logo: logo.value() });
         // Bestehende Mannschaften ohne Vereinsnamen bekommen ihn vorne dran (U16 → TSV Peiting U16)
         for (const t of V.teams) {
           const full = teamFullName(saved, teamShort(t, c));
@@ -65,6 +66,7 @@ export async function renderVerein(root, session) {
       h('label', { class: 'field' }, h('span', {}, 'Kürzel'), short),
       h('label', { class: 'field' }, h('span', {}, 'Saison'), saison),
       h('label', { class: 'field' }, h('span', {}, 'Vereinsfarbe'), color)),
+    logo.el,
     h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'submit' }, 'Speichern'),
       c ? h('button', { class: 'btn ghost', type: 'button', onClick: renderClub }, 'Abbrechen') : null));
   }
@@ -226,8 +228,8 @@ export async function renderVerein(root, session) {
   // ---------- Gegner ----------
   function oppsList() {
     listHost.append(h('div', { class: 'row', style: { justifyContent: 'space-between' } },
-      h('p', { class: 'hint', style: { margin: 0, flex: '1 1 260px' } }, '„Frei“: nur Name und Farbe, der Kader kommt bei jedem Spiel frisch aus dem Spielbericht. „Kader merken“: für Gegner, gegen die ihr öfter spielt – Nummern und Namen aus den Spielberichten werden gesammelt (Scouting fürs Rückspiel).'),
-      h('button', { class: 'btn primary', onClick: () => openEditor(oppForm(null)) }, '+ Gegner')));
+      h('p', { class: 'hint', style: { margin: 0, flex: '1 1 260px' } }, 'Gegneranalyse: Daten füttern (Spielberichte, Screenshots, Listen) und auswerten lassen. „Frei“: nur Name und Farbe, der Kader kommt bei jedem Spiel frisch aus dem Spielbericht. „Kader merken“: für Gegner, gegen die ihr öfter spielt – Nummern und Namen aus den Spielberichten werden gesammelt (Scouting fürs Rückspiel).'),
+      h('div', { class: 'row' }, h('button', { class: 'btn primary', onClick: () => openEditor(oppForm(null, true)) }, '🔎 Gegner analysieren'), h('button', { class: 'btn', onClick: () => openEditor(oppForm(null)) }, '+ Gegner'))));
     if (!V.opps.length) { listHost.append(h('p', { class: 'muted' }, 'Noch keine Gegner gespeichert. Musst du auch nicht: Beim neuen Spiel kannst du den Gegner einfach eintippen.')); return; }
     const grid = h('div', { class: 'games' });
     for (const o of V.opps) {
@@ -238,19 +240,20 @@ export async function renderVerein(root, session) {
         } }, l)));
       grid.append(h('div', { class: 'card game-card' },
         h('button', { class: 'link-row', onClick: () => openEditor(oppForm(o)) },
-          h('span', { class: 'team-short', style: { borderColor: o.color || 'var(--line2)' } }, o.short || initials(o.name)),
+          o.logo ? h('img', { class: 'club-logo sm', src: o.logo, alt: '' }) : h('span', { class: 'team-short', style: { borderColor: o.color || 'var(--line2)' } }, o.short || initials(o.name)),
           h('span', { style: { minWidth: 0 } }, h('span', { class: 'teams', style: { display: 'block' } }, o.name),
-            h('span', { class: 'muted small' }, o.mode === 'kader' ? `${(o.players || []).length} Spieler gemerkt` : 'Kader nur je Spiel'))),
-        seg));
+            h('span', { class: 'muted small' }, [o.mode === 'kader' ? `${(o.players || []).length} Spieler gemerkt` : 'Kader nur je Spiel', (o.scout?.games || []).length ? `${o.scout.games.length} Spiele in der Analyse` : null].filter(Boolean).join(' · ')))),
+        h('div', { class: 'row', style: { justifyContent: 'space-between' } }, seg, h('a', { class: 'btn sm primary', href: `#/gegner/${o.id}` }, '🔎 Analysieren'))));
     }
     listHost.append(grid);
   }
 
-  function oppForm(opp) {
+  function oppForm(opp, goScout = false) {
     const o = structuredClone(opp || { name: '', mode: 'frei', color: '#7CC4FF', players: [] });
     const name = h('input', { type: 'text', value: o.name, placeholder: 'z. B. SC Beispiel', required: true });
     const short = h('input', { type: 'text', value: o.short || '', placeholder: 'Kürzel', maxlength: 6 });
     const color = h('input', { type: 'color', value: o.color || '#7CC4FF' });
+    const logo = logoPicker(o.logo || null);
     let mode = o.mode || 'frei';
     const rosterWrap = h('div', { class: 'stack' });
     const roster = rosterEditor(o.players, { details: false, empty: 0 });
@@ -265,8 +268,9 @@ export async function renderVerein(root, session) {
     return h('form', { class: 'card stack', onSubmit: async (e) => {
       e.preventDefault();
       try {
-        await store.opponents.save({ ...o, name: name.value, short: short.value.trim(), color: color.value, mode, players: mode === 'kader' ? roster.read() : (o.players || []) });
+        const saved = await store.opponents.save({ ...o, name: name.value, short: short.value.trim(), color: color.value, logo: logo.value(), mode, players: mode === 'kader' ? roster.read() : (o.players || []) });
         toast('Gegner gespeichert.', 'ok'); clear(editorHost); await load();
+        if (!o.id && goScout) location.hash = `#/gegner/${saved.id}`;
       } catch (err) { toast(err.message, 'err'); }
     } },
     h('h2', {}, o.id ? `${o.name} bearbeiten` : 'Neuer Gegner'),
@@ -274,6 +278,7 @@ export async function renderVerein(root, session) {
       h('label', { class: 'field span2' }, h('span', {}, 'Name'), name),
       h('label', { class: 'field' }, h('span', {}, 'Kürzel'), short),
       h('label', { class: 'field' }, h('span', {}, 'Farbe'), color)),
+    logo.el,
     modeSeg, rosterWrap,
     formButtons(o.id, () => clear(editorHost), async () => {
       if (!confirm(`Gegner „${o.name}“ löschen?`)) return;
@@ -291,6 +296,32 @@ export async function renderVerein(root, session) {
 }
 
 // ---------- Bausteine ----------
+
+/** Logo wählen: wird auf dem Gerät auf max. 192 px verkleinert und mit dem Verein gespeichert (kein Upload der Originaldatei). */
+export function logoPicker(current) {
+  let val = current || null;
+  const file = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' } });
+  const prev = h('span', { class: 'logo-prev' });
+  const draw = () => { clear(prev); prev.append(val ? h('img', { class: 'club-logo', src: val, alt: 'Logo' }) : h('span', { class: 'muted small' }, 'kein Logo')); del.style.display = val ? '' : 'none'; };
+  const del = h('button', { class: 'btn sm ghost danger', type: 'button', onClick: () => { val = null; draw(); } }, 'Entfernen');
+  file.addEventListener('change', async () => {
+    const f = file.files[0]; file.value = '';
+    if (!f) return;
+    try {
+      const bmp = await createImageBitmap(f);
+      const s = Math.min(1, 192 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(bmp.width * s)); c.height = Math.max(1, Math.round(bmp.height * s));
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      let url = c.toDataURL('image/webp', 0.9);
+      if (!url.startsWith('data:image/webp') || url.length > 90000) url = c.toDataURL('image/png');
+      if (url.length > 140000) url = c.toDataURL('image/jpeg', 0.85);
+      val = url; draw();
+    } catch { toast('Dieses Bild kann nicht gelesen werden (PNG, JPG oder WebP nehmen).', 'err'); }
+  });
+  draw();
+  return { el: h('div', { class: 'row logo-row' }, prev, h('button', { class: 'btn sm', type: 'button', onClick: () => file.click() }, 'Logo wählen'), del, file), value: () => val };
+}
 
 /** "So hängt alles zusammen" */
 function chain() {

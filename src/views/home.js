@@ -35,7 +35,7 @@ export async function renderHome(root, session) {
   const areas = h('div', { class: 'areas' },
     areaCard('#/team', '👥', 'Team', 'Spiele deiner Mannschaft: live filmen und mitzählen, Video eintragen oder automatisch über die Anzeigetafel auswerten.',
       [[String(team.length), team.length === 1 ? 'Spiel' : 'Spiele'], [String(teamsList.length), teamsList.length === 1 ? 'Mannschaft' : 'Mannschaften']],
-      [h('a', { class: 'btn primary sm', href: '#/team?neu=auto' }, '🤖 Video mit KI analysieren'), h('a', { class: 'btn sm', href: '#/team?neu=kamera' }, '🎥 Spiel filmen'), h('a', { class: 'btn sm', href: '#/team' }, 'Alle Spiele'), h('a', { class: 'btn sm ghost', href: '#/verein?tab=teams' }, 'Verein & Kader')]),
+      [h('a', { class: 'btn primary sm', href: '#/team?neu=auto' }, '🤖 Video mit KI analysieren'), h('a', { class: 'btn sm', href: '#/team?neu=kamera' }, '🎥 Spiel filmen'), h('a', { class: 'btn sm', href: '#/verein?tab=opps' }, '🔎 Gegner analysieren'), h('a', { class: 'btn sm', href: '#/team' }, 'Alle Spiele'), h('a', { class: 'btn sm ghost', href: '#/verein?tab=teams' }, 'Verein & Kader')]),
     areaCard('#/einzel', '👤', 'Einzelspieler', 'Dein eigenes Training: Wurftraining mit KI, Quote, Wurfform und deine Entwicklung im Spielerprofil.',
       [[String(einzel.length), einzel.length === 1 ? 'Training' : 'Trainings'], [String(players.size), players.size === 1 ? 'Spieler' : 'Spieler'], [shots.a ? `${pct(shots.m, shots.a)} %` : '–', 'Quote gesamt']],
       [h('a', { class: 'btn primary sm', href: '#/einzel?neu=wurf' }, '🏀 Wurftraining'), h('a', { class: 'btn sm', href: '#/einzel' }, 'Spieler & Trainings')]));

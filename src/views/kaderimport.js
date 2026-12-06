@@ -8,6 +8,7 @@ import { pdfWords } from '../core/pdf-words.js';
 import { parseReport } from '../core/report-parse.js';
 import { loadLib } from '../core/cdn.js';
 import { teamsFromReport, guessOwnKey, reportClass, parseRosterSmart, ocrToLines } from '../core/club.js';
+import { ocrScale, cleanForOcr, rosterScore } from '../core/ocrprep.js';
 
 /** names: Vereins-/Mannschaftsnamen, um im Spielbericht das eigene Team zu finden. */
 export function kaderImport({ names = [], onPlayers, onSwap = null, compact = false }) {
@@ -84,18 +85,13 @@ export function kaderImport({ names = [], onPlayers, onSwap = null, compact = fa
       status.textContent = 'Lade Texterkennung (einmalig ~10 MB) …';
       const T = await loadLib('tesseract');
       worker = await T.createWorker('deu');
-      let text = '';
+      const ps = [];
       for (let i = 0; i < files.length; i++) {
         status.textContent = `Lese Bild ${i + 1}/${files.length} …`;
-        const r = await worker.recognize(await prepImage(files[i]));
-        // Mit Wortpositionen: Spalten (z. B. „Nachname | Vorname“) bleiben getrennt, Doppelnamen bleiben zusammen
-        const words = r.data.words?.length ? r.data.words : (r.data.blocks || []).flatMap((b) => b.paragraphs || []).flatMap((pa) => pa.lines || []).flatMap((l) => l.words || []);
-        const lines = words.length ? ocrToLines(words) : [];
-        text += `\n${lines.length ? lines.join('\n') : r.data.text}`;
+        ps.push(...await readRosterImage(worker, files[i], (n) => { status.textContent = `Lese Bild ${i + 1}/${files.length} (Versuch ${n}) …`; }));
       }
-      const ps = parseRosterSmart(text);
       if (!ps.length) { status.textContent = 'Auf dem Bild wurden keine Namen erkannt. Tipp: Liste gerade und formatfüllend fotografieren oder einen Screenshot nehmen.'; return; }
-      done(ps, { source: 'foto', text });
+      done(ps, { source: 'foto' });
     } catch (err) {
       console.error(err);
       status.textContent = `Texterkennung nicht möglich: ${err.message}`;
@@ -132,14 +128,50 @@ function pdfLines(words) {
   });
 }
 
-/** Bild für die Texterkennung: auf max. 2000 px verkleinern, Graustufen, etwas Kontrast. */
-async function prepImage(file) {
+/**
+ * Ein Bild lesen → Spieler. Mehrere Versuche (aufbereitet in zwei Größen, dann unbearbeitet), das beste Ergebnis zählt:
+ * Screenshots von Tabellen brauchen die Aufbereitung (Linien, farbige Zeilen), Fotos manchmal nicht.
+ */
+export async function readRosterImage(worker, file, onTry = () => {}) {
   const bmp = await createImageBitmap(file);
-  const s = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
-  const c = document.createElement('canvas');
-  c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
-  const x = c.getContext('2d');
-  x.filter = 'grayscale(1) contrast(1.3)';
-  x.drawImage(bmp, 0, 0, c.width, c.height);
-  return c;
+  const base = ocrScale(bmp.width, bmp.height);
+  const tries = [[base, true], [base * 1.4, true], [base, false], [base * 0.7, true]];
+  let best = [], bestScore = -1;
+  for (let n = 0; n < tries.length; n++) {
+    const [scale, clean] = tries[n];
+    onTry(n + 1);
+    const c = document.createElement('canvas');
+    c.width = Math.max(8, Math.round(bmp.width * scale)); c.height = Math.max(8, Math.round(bmp.height * scale));
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(bmp, 0, 0, c.width, c.height);
+    if (clean) { const im = x.getImageData(0, 0, c.width, c.height); cleanForOcr(im.data, c.width, c.height); x.putImageData(im, 0, 0); }
+    const r = await worker.recognize(c);
+    // Mit Wortpositionen: Spalten (z. B. „Nachname | Vorname“) bleiben getrennt, Doppelnamen bleiben zusammen
+    const words = r.data.words?.length ? r.data.words : (r.data.blocks || []).flatMap((b) => b.paragraphs || []).flatMap((pa) => pa.lines || []).flatMap((l) => l.words || []);
+    const lines = words.length ? ocrToLines(words) : [];
+    const players = parseRosterSmart(lines.length ? lines.join('\n') : r.data.text);
+    const score = rosterScore(players);
+    if (score > bestScore) { best = players; bestScore = score; }
+    // gut genug: einige Namen, fast alle mit Vor- und Nachname, sicher gelesen
+    if (players.length >= 3 && players.filter((p) => p.name.includes(' ')).length >= players.length * 0.8 && r.data.confidence >= 70) break;
+  }
+  return best;
 }
+
+/** Ein Bild → Textzeilen (Spalten mit Tab), aufbereitet. Für alles, was keine Kaderliste ist (Ergebnisse, Tabellen, Statistik). */
+export async function ocrImageText(worker, file) {
+  const bmp = await createImageBitmap(file);
+  const scale = ocrScale(bmp.width, bmp.height);
+  const c = document.createElement('canvas');
+  c.width = Math.max(8, Math.round(bmp.width * scale)); c.height = Math.max(8, Math.round(bmp.height * scale));
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(bmp, 0, 0, c.width, c.height);
+  const im = x.getImageData(0, 0, c.width, c.height); cleanForOcr(im.data, c.width, c.height); x.putImageData(im, 0, 0);
+  const r = await worker.recognize(c);
+  const words = r.data.words?.length ? r.data.words : [];
+  const lines = words.length ? ocrToLines(words) : [];
+  return lines.length ? lines.join('\n') : r.data.text;
+}
+export { pdfLines };

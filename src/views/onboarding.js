@@ -5,7 +5,7 @@
 import * as store from '../store.js';
 import { h, clear, toast } from '../ui/dom.js';
 import { teamFullName, COURT_DEFAULT } from '../core/club.js';
-import { rosterEditor } from './verein.js';
+import { rosterEditor, logoPicker } from './verein.js';
 import { kaderImport } from './kaderimport.js';
 
 const ROLES = {
@@ -62,6 +62,7 @@ export async function renderOnboarding(root) {
       const name = h('input', { type: 'text', value: S.club?.name || '', placeholder: 'z. B. TSV Peiting', autocomplete: 'organization' });
       const short = h('input', { type: 'text', value: S.club?.short || '', placeholder: 'z. B. TSV', maxlength: 6 });
       const color = h('input', { type: 'color', value: S.club?.color || '#6EE7B7' });
+      const logo = logoPicker(S.club?.logo || null);
       const hall = h('input', { type: 'text', value: S.hall?.name || '', placeholder: 'z. B. Sporthalle am Schulzentrum' });
       const ort = h('input', { type: 'text', value: S.hall?.ort || '', placeholder: 'Ort' });
       return frame('Dein Verein & deine Heimhalle', 'Die Heimhalle merkt sich später die Anzeigetafel und das Spielfeld – beim nächsten Heimspiel ist alles schon eingestellt.',
@@ -69,12 +70,13 @@ export async function renderOnboarding(root) {
           h('label', { class: 'field span2' }, h('span', {}, 'Vereinsname'), name),
           h('label', { class: 'field' }, h('span', {}, 'Kürzel'), short),
           h('label', { class: 'field' }, h('span', {}, 'Vereinsfarbe'), color),
+          h('div', { class: 'field span2' }, h('span', {}, 'Vereinslogo (optional)'), logo.el),
           h('label', { class: 'field span2' }, h('span', {}, 'Heimhalle'), hall),
           h('label', { class: 'field' }, h('span', {}, 'Ort'), ort)),
         [h('button', { class: 'btn primary', type: 'button', onClick: async () => {
           if (!name.value.trim()) { toast('Bitte den Vereinsnamen eintragen.', 'err'); name.focus(); return; }
           try {
-            S.club = await store.club.save({ ...(S.club || {}), name: name.value, short: short.value.trim(), color: color.value });
+            S.club = await store.club.save({ ...(S.club || {}), name: name.value, short: short.value.trim(), color: color.value, logo: logo.value() });
             if (hall.value.trim()) S.hall = await store.halls.save({ ...(S.hall || { court: { ...COURT_DEFAULT } }), name: hall.value, ort: ort.value.trim(), heim: true });
             next();
           } catch (err) { toast(err.message, 'err'); }
