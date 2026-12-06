@@ -218,8 +218,9 @@ const HEADER_RE = /^(nr\.?|trikot|name|spieler(in)?|vorname|nachname|jahrgang|ge
  * Versteht u. a.: "7 Max Muster", "#07 | Muster, Max | 2010", "Muster, Max  12.03.2010  123456",
  * "Max Muster (Jg. 2010)", "Muster\tMax\t2010" (Tabelle: Nachname, Vorname), "4 Lindner, S. 12 3 …" (Bogen mit Punkten).
  */
-export function parseRosterLine(line) {
+export function parseRosterLine(line, roles = null) {
   let s = (line || '').replace(/ /g, ' ').trim();
+  if (headerRoles(s)) return null;
   if (!/[A-Za-zÄÖÜäöüß]{2,}/.test(s)) return null;
   if (HEADER_RE.test(s) && !/^\s*#?\d/.test(s)) return null;
   let jahrgang;
@@ -229,7 +230,26 @@ export function parseRosterLine(line) {
   if (year) { jahrgang = jahrgang || year[1]; s = s.replace(year[0], ' '); }
   s = s.replace(/\bJg\.?\s*/gi, ' ').replace(/\b\d{5,}\b/g, ' ').replace(/[()[\]]/g, ' ');
   // Zellen (Tabelle aus der Webseite/Excel: Tab, ";" oder "|")
-  const cells = s.split(/\t|;|\|/).map((c) => c.trim()).filter(Boolean);
+  const rawCells = s.split(/\t|;|\|/).map((c) => c.trim());
+  // Kopfzeile bekannt (z. B. "Nachname | Vorname"): Spalten danach zuordnen
+  if (roles && (roles.includes('nach') || roles.includes('vor'))) {
+    const byRole = (r) => { const i = roles.indexOf(r); return i >= 0 ? (rawCells[i] || '').trim() : ''; };
+    const clean = (x) => x.replace(/(^|\s)#?\d{1,3}(?=\s|$)/g, ' ').replace(/[^A-Za-zÄÖÜäöüßÀ-ÿ' .-]/g, ' ').replace(/\s+/g, ' ').trim();
+    let nach = clean(byRole('nach')), vor = clean(byRole('vor'));
+    if (rawCells.filter(Boolean).length === 1 && roles.includes('nach') && roles.includes('vor')) {
+      // keine Spaltentrenner (Text aus der Texterkennung): erstes Wort = was in der Kopfzeile zuerst steht
+      const words = clean(rawCells.filter(Boolean)[0]).split(' ').filter(Boolean);
+      if (words.length < 2) return null;
+      const nachFirst = roles.indexOf('nach') < roles.indexOf('vor');
+      if (nachFirst) { nach = words[0]; vor = words.slice(1).join(' '); } else { vor = words[0]; nach = words.slice(1).join(' '); }
+    }
+    if (!nach && !vor) return null;
+    const nrCell = byRole('nr').match(/\d{1,2}/);
+    const nr = nrCell ? Number(nrCell[0]) : null;
+    const jg = byRole('jg').match(/(?:19|20)\d{2}/)?.[0];
+    return { nr, name: `${vor} ${nach}`.trim(), vor, nach, ...(jahrgang || jg ? { jahrgang: jahrgang || jg } : {}) };
+  }
+  const cells = rawCells.filter(Boolean);
   let nr = null;
   const lead = cells[0]?.match(/^#?(\d{1,2})(?:[\s.:-]+|$)(.*)$/);
   if (lead) { nr = Number(lead[1]); cells[0] = lead[2].trim(); }
@@ -239,20 +259,56 @@ export function parseRosterLine(line) {
     const num = cells.find((c) => /^#?\d{1,2}$/.test(c)) || s.match(/(?:^|\s)#?(\d{1,2})\s*$/)?.[1];
     if (num !== undefined) nr = Number(String(num).replace('#', ''));
   }
-  let name;
+  let name, vor, nach;
   if (letterCells.length >= 2 && !letterCells[0].includes(',') && letterCells[0].split(' ').length === 1 && letterCells[1].split(' ').length <= 2) {
-    name = `${letterCells[1]} ${letterCells[0]}`;   // Spalten "Nachname | Vorname"
-  } else name = niceName(letterCells.join(' '));
+    nach = letterCells[0]; vor = letterCells[1]; name = `${vor} ${nach}`;   // Spalten "Nachname | Vorname"
+  } else {
+    const joined = letterCells.join(' ');
+    const mm = joined.match(/^([^,]+),\s*(.+)$/);
+    if (mm) { nach = mm[1].trim(); vor = mm[2].trim(); }
+    name = niceName(joined);
+  }
   name = name.replace(/\s*[-–,.:]+\s*$/, '').replace(/^\s*[-–,.:]+\s*/, '').replace(/\s+/g, ' ').trim();
   if (!/[A-Za-zÄÖÜäöüß]{2,}/.test(name) || HEADER_RE.test(name)) return null;
-  return { nr: Number.isFinite(nr) && nr <= 99 ? nr : null, name, ...(jahrgang ? { jahrgang } : {}) };
+  return { nr: Number.isFinite(nr) && nr <= 99 ? nr : null, name, ...(vor && nach ? { vor, nach } : {}), ...(jahrgang ? { jahrgang } : {}) };
+}
+
+// Kopfzeilen erkennen: welche Spalte ist was? ("▲ Nachname ◆ Vorname", "Nr | Name | Vorname | Jahrgang")
+const ROLE_WORDS = [
+  [/^(nachname|familienname|name)$/, 'nach'], [/^(vorname|rufname)$/, 'vor'],
+  [/^(nr|nummer|trikot|trikotnr|trikotnummer|#)$/, 'nr'], [/^(jahrgang|jg|geb|geboren|geburtsdatum|geburtsjahr)$/, 'jg'],
+  [/^(pass|passnr|lizenz|lizenznr|position|pos|status)$/, 'x'],
+];
+/** Kopfzeile → Rollen je Spalte (z. B. ['nach', 'vor']) oder null, wenn es keine Kopfzeile ist. */
+export function headerRoles(line) {
+  const cells = (line || '').split(/\t|;|\|/).map((c) => norm(c).replace(/[^a-z#]+/g, ' ').trim()).filter(Boolean);
+  if (!cells.length) return null;
+  const roles = [];
+  for (const c of cells) {
+    const words = c.split(' ').filter((w) => w.length > 1 || w === '#');
+    if (!words.length) continue;
+    const rs = words.map((w) => ROLE_WORDS.find(([re]) => re.test(w))?.[1]);
+    if (rs.some((r) => !r)) return null;   // ein Wort, das kein Spaltenname ist → keine Kopfzeile
+    roles.push(...rs);
+  }
+  return roles.length && roles.some((r) => r === 'nach' || r === 'vor') ? roles : null;
 }
 
 /** Ganze Liste → Spieler (mit oder ohne Nummer), doppelte Namen raus. */
 export function parseRosterSmart(text) {
   const out = [], seen = new Set();
+  let roles = null, head = [];
   for (const line of (text || '').split(/\r?\n/)) {
-    const p = parseRosterLine(line);
+    const hr = headerRoles(line);
+    if (hr) {
+      // Kopfzeile, ggf. auf mehrere Zeilen verteilt ("Nachname" / "Vorname" untereinander)
+      head = out.length ? hr : [...head, ...hr];
+      // "Name" + "Vorname" = Nachname + Vorname; "Name" allein = voller Name (keine Zuordnung nötig)
+      roles = head.includes('vor') ? head : null;
+      continue;
+    }
+    if (!line.trim()) continue;
+    const p = parseRosterLine(line, roles);
     if (!p) continue;
     const key = norm(p.name);
     if (seen.has(key)) continue;
@@ -284,4 +340,37 @@ export function absorbPending(roster, pending) {
     else rest.push(q);
   }
   return { roster: cleanRoster(R), pending: rest };
+}
+
+/**
+ * Wörter der Texterkennung (Tesseract: [{ text, confidence, bbox: { x0, y0, x1, y1 } }]) → Textzeilen mit Tab
+ * zwischen den Spalten. Zeilen über die Höhe, Spalten über die linken Kanten, an denen nach einer Lücke
+ * ein Wort beginnt (so bleiben Doppelnamen wie "Maroto Rodeiro" in ihrer Spalte).
+ */
+export function ocrToLines(words) {
+  const W = (words || []).filter((w) => w?.bbox && (w.text || '').trim() && (w.confidence ?? 100) > 25)
+    .map((w) => ({ t: w.text.trim(), x0: w.bbox.x0, x1: w.bbox.x1, yc: (w.bbox.y0 + w.bbox.y1) / 2, h: w.bbox.y1 - w.bbox.y0 }));
+  if (!W.length) return [];
+  const hs = W.map((w) => w.h).sort((a, b) => a - b), H = hs[hs.length >> 1] || 10;
+  const rows = [];
+  for (const w of W.slice().sort((a, b) => a.yc - b.yc)) {
+    const r = rows.find((x) => Math.abs(x.yc - w.yc) < H * 0.6);
+    if (r) { r.w.push(w); r.yc = (r.yc * (r.w.length - 1) + w.yc) / r.w.length; } else rows.push({ yc: w.yc, w: [w] });
+  }
+  rows.sort((a, b) => a.yc - b.yc);
+  for (const r of rows) r.w.sort((a, b) => a.x0 - b.x0);
+  // Spaltenanfänge: erstes Wort der Zeile oder Wort nach großer Lücke
+  const starts = [];
+  for (const r of rows) r.w.forEach((w, i) => { if (i === 0 || w.x0 - r.w[i - 1].x1 > H * 1.2) starts.push(w.x0); });
+  starts.sort((a, b) => a - b);
+  const anchors = [];
+  for (const x of starts) { const a = anchors[anchors.length - 1]; if (a && x - a.x <= H * 1.5) { a.n++; a.sum += x; a.x = a.sum / a.n; } else anchors.push({ x, n: 1, sum: x }); }
+  const cols = anchors.filter((a) => a.n >= Math.max(2, rows.length * 0.25)).map((a) => a.x);
+  if (cols.length < 2) return rows.map((r) => r.w.map((w) => w.t).join(' '));
+  const colOf = (x) => { let k = 0; cols.forEach((c, i) => { if (x >= c - H * 1.5) k = i; }); return k; };
+  return rows.map((r) => {
+    const cells = cols.map(() => []);
+    for (const w of r.w) cells[colOf(w.x0)].push(w.t);
+    return cells.map((c) => c.join(' ')).join('\t');
+  });
 }
