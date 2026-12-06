@@ -7,6 +7,7 @@ import { renderGame } from './views/game.js';
 import { renderLive } from './views/live.js';
 import { renderVerein } from './views/verein.js';
 import { renderOnboarding } from './views/onboarding.js';
+import { renderScout } from './views/scout.js';
 import { renderRemote } from './views/remote.js';
 import { renderShots } from './views/shots.js';
 import { renderHome } from './views/home.js';
@@ -44,6 +45,7 @@ async function route() {
       else if (l) view = await renderLive(host, l[2], l[1] === 'zaehlen' ? 'video' : 'kamera');
       else if (location.hash.startsWith('#/teams')) { history.replaceState(null, '', '#/verein?tab=teams'); view = await renderVerein(host, session); }   // alte Adresse
       else if (location.hash.startsWith('#/verein')) view = await renderVerein(host, session);
+      else if (location.hash.startsWith('#/gegner/')) view = await renderScout(host, session, location.hash.slice('#/gegner/'.length).split('?')[0]);
       else if (location.hash.startsWith('#/willkommen')) view = await renderOnboarding(host, session);
       else if (m) view = await renderGame(host, m[1], session);
       else if (/^#\/team\b/.test(location.hash)) view = await renderTeamArea(host, session);
