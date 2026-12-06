@@ -5,8 +5,10 @@ create table if not exists public.teams (
   created_at timestamptz not null default now(),
   name       text not null,
   color      text not null default '#1D4ED8',
-  players    jsonb not null default '[]'::jsonb   -- [{ "nr": 7, "name": "Max Muster" }]
+  players    jsonb not null default '[]'::jsonb,  -- [{ "nr": 7, "name": "Max Muster", "pos": "Flügel", "jahrgang": "2010" }]
+  meta       jsonb not null default '{}'::jsonb   -- { "short": "U16", "jahrgang": "2010/11", "liga": "…", "saison": "25/26", "coach": "…" }
 );
+alter table public.teams add column if not exists meta jsonb not null default '{}'::jsonb;
 create index if not exists teams_user_idx on public.teams (user_id);
 revoke all on public.teams from anon;
 grant select, insert, update, delete on public.teams to authenticated;
