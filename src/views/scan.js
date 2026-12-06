@@ -1,8 +1,8 @@
 // Schritt 2: Das ganze Video durchgehen und die Anzeigetafel in festen Abstaenden ablesen.
 // Laeuft lokal im Browser: das Video spielt mit bis zu 16-facher Geschwindigkeit, du siehst den Stand live.
-import { h, clear, toast, fmtTime, parseTime } from '../ui/dom.js';
+import { h, clear, toast, fmtTime, parseTime, download, csvCell } from '../ui/dom.js';
 import { createReader, seekTo, createStabilizer } from './frame.js';
-import { scoreChanges, analyse, readValue, accuracy } from '../core/timeline.js';
+import { scoreChanges, analyse, readValue, accuracy, verlauf } from '../core/timeline.js';
 import { scoreOpts } from '../core/gameopts.js';
 import { loadPaddle, paddleRead } from '../core/paddle.js';
 import { correctionCard, exportTraining } from './correct.js';
@@ -72,7 +72,32 @@ export function scanPanel(ctx) {
     h('div', { class: 'row' },
       h('button', { class: 'btn', onClick: () => { clear(fixHost); fixHost.append(correctionCard(ctx, { onDone: () => { clear(fixHost); renderResult(); } })); } }, 'Stand an dieser Videostelle falsch?'),
       h('button', { class: 'btn ghost', onClick: () => { const n = exportTraining(game); toast(n ? `${n} Korrekturen exportiert.` : 'Noch keine Korrekturen.', n ? 'ok' : 'info'); } }, 'Korrekturen exportieren')),
+    h('h3', {}, 'Verlauf zum Synchronisieren'),
+    h('p', { class: 'hint small' }, 'Eine Zeile je Ereignis mit Videozeit, Viertel, Spieluhr, gespielter Zeit und Stand: Start, jeder Korb, Korrekturen des Kampfgerichts, Auszeiten und Pausen (Beginn/Ende), Viertelbeginn, Uhr-Korrekturen, unlesbare Stellen und jede volle Minute. Damit lassen sich Video, Play-by-Play und Statistik später zusammenführen.'),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn', onClick: () => exportVerlauf('csv') }, 'Verlauf als CSV'),
+      h('button', { class: 'btn ghost', onClick: () => exportVerlauf('json') }, 'Verlauf als JSON')),
     fixHost);
+
+  function exportVerlauf(kind) {
+    const s = game.scan;
+    if (!s?.samples?.length) { toast('Noch kein Scan.', 'err'); return; }
+    const rows = verlauf(s.samples, scoreOpts(game));
+    if (!rows.length) { toast('Im Scan ist keine Spielzeit lesbar.', 'err'); return; }
+    const base = `prostats-verlauf-${game.datum || 'spiel'}-${game.heim}-${game.gast}`.replace(/[^\w.-]+/g, '_');
+    if (kind === 'json') {
+      download(`${base}.json`, JSON.stringify({
+        format: 'prostats-v2/verlauf', version: 1,
+        spiel: { datum: game.datum, heim: game.heim, gast: game.gast, halle: game.halle, video: game.video_name },
+        hinweis: 'videozeit_s = Sekunden im Video; spieluhr = Restzeit im Viertel; spielzeit_s = gespielte Sekunden seit Spielbeginn (FIBA 4 x 10 min)',
+        zeilen: rows,
+      }, null, 2));
+    } else {
+      const cols = Object.keys(rows[0]);
+      download(`${base}.csv`, [cols.join(';'), ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(';'))].join('\n'), 'text/csv;charset=utf-8');
+    }
+    toast(`Verlauf mit ${rows.length} Zeilen exportiert.`, 'ok');
+  }
 
   function check() {
     const f = game.calibration?.fields || {};
@@ -412,9 +437,11 @@ export function scanPanel(ctx) {
     let lo = 0, hi = S.length - 1;
     while (lo < hi) { const m = (lo + hi) >> 1; if (S[m][0] < t) lo = m + 1; else hi = m; }
     if (lo > 0 && Math.abs(S[lo - 1][0] - t) < Math.abs(S[lo][0] - t)) lo--;
-    const c = a.clock.text[lo], fh = a.foulsHome[lo], fa = a.foulsAway[lo];
-    const clock = c ? `${c.slice(0, -2) || '0'}:${c.slice(-2)}` : '–';
-    const mode = { run: 'läuft', stop: 'steht', up: 'Pause/Auszeit', jump: '' }[a.clock.mode[lo]] || '';
+    // echte Spielzeit; laeuft auf der Tafel gerade ein Auszeit-/Pausen-Zaehler, steht er in Klammern dabei
+    const c = a.clock.game?.[lo] ?? a.clock.text[lo], fh = a.foulsHome[lo], fa = a.foulsAway[lo];
+    const fmtC = (x) => (x ? `${x.slice(0, -2) || '0'}:${x.slice(-2)}` : '–');
+    const clock = fmtC(c) + (a.clock.detour?.[lo] && a.clock.text[lo] && a.clock.mode[lo] !== 'aus-dunkel' ? ` (Zähler ${fmtC(a.clock.text[lo])})` : '');
+    const mode = { run: 'läuft', stop: 'steht', korr: 'korrigiert', 'aus-up': 'Pause/Auszeit', 'aus-down': 'Pause/Auszeit', 'aus-stop': 'Pause/Auszeit', 'aus-dunkel': 'Pause/Auszeit (Tafel aus)', unlesbar: 'Tafel unlesbar', jump: '' }[a.clock.mode[lo]] || '';
     const key = `${a.score.home.path[lo]}|${a.score.away.path[lo]}|${clock}|${mode}|${a.period[lo]}|${fh}|${fa}`;
     if (key === lastNow) return;
     lastNow = key;
