@@ -87,15 +87,18 @@ function bestValue(P) {
 
 /**
  * Bester steigender Punkteverlauf fuer ein Team.
- * Regeln: Punkte werden NIE weniger. Ein Korb bringt 1, 2 oder 3 Punkte. Groessere Spruenge gibt es nur,
+ * Regeln: Ein Korb bringt 1, 2 oder 3 Punkte. Weniger werden Punkte nur durch eine Korrektur des Kampfgerichts
+ * (1–3 Punkte zurueck, teuer: muss ueber mehrere Bilder klar zu sehen sein, Markierung 'korrektur'). Groessere Spruenge gibt es nur,
  * wenn zwischen zwei Ablesungen viel Zeit lag (Luecke im Scan) – je kuerzer die Luecke, desto teurer.
  * allowed: optionale Liste der Staende laut Spielbericht (dann sind nur diese moeglich).
  * expect:  optional je Sample [min, max] laut Play-by-Play an dieser Spielzeit (weiche Vorgabe).
+ * noDown:  true = keine Korrekturen nach unten; Array = je Bild verboten (z. B. Kamera verschoben).
  * Rueckgabe: { start, changes: [{ t, from, to, flag, support }], path, blocked }
  */
-export function decodeScore(samples, key, { allowed = null, expect = null, trust = null } = {}) {
+export function decodeScore(samples, key, { allowed = null, expect = null, trust = null, noDown = true } = {}) {
   const k = IDX[key], T = samples.length;
   if (!T) return { start: null, changes: [], path: [], blocked: [] };
+  const PP = samples.map((s) => probsOf(s, key)), AA = samples.map((s) => anchorOf(s, key)), QQ = samples.map((s) => secondOf(s, key));
   const hasP = samples.some((s) => probsOf(s, key));
   const rep = allowed?.length > 0;
   let values;
@@ -122,6 +125,8 @@ export function decodeScore(samples, key, { allowed = null, expect = null, trust
     return (STEP + 5 + 1.5 * (d - 3)) * gap;
   };
   const NEAR = rep ? 3 : 6;
+  const DOWN = rep ? 12 : hasP ? 9 : 7;                                 // Korrektur nach unten: selten
+  const DN = rep ? 1 : 3;
   let D = new Float64Array(S), N = new Float64Array(S);
   const back = new Int16Array(T * S);
   const pbpCost = (t, v) => {
@@ -131,13 +136,13 @@ export function decodeScore(samples, key, { allowed = null, expect = null, trust
     return dist ? Math.min(5, 2.2 + 0.4 * dist) : 0;
   };
   const obsCost = (t, j) => {
-    const A = anchorOf(samples[t], key);
+    const A = AA[t];
     if (A !== undefined) return values[j] === A ? 0 : 1000;                 // vom Nutzer korrigiert
-    const P = probsOf(samples[t], key);
+    const P = PP[t];
     let c;
     if (P) { const v = strs[j]; c = v.length > P.length ? OCC : Math.min(OCC, 0.8 * patternCost(P, v.padStart(P.length, 'x'))); }
     else { const o = samples[t][k]; c = Number.isFinite(o) ? Math.min(2.6, readingCost(String(o), strs[j])) : NULL_COST; }
-    const Q = secondOf(samples[t], key);
+    const Q = QQ[t];
     const qt = Q ? Q.txt.replace(/\D/g, '').replace(/^0+(?=\d)/, '') : '';    // "2.16" -> "216" (Punkt = Stoerung)
     if (/^\d{1,3}$/.test(qt)) c += qt === strs[j] ? 0 : (0.6 + 1.6 * Q.conf) * (readingCost(qt, strs[j]) >= 1 ? 1 : 0.6);
     return (trust ? trust[t] : 1) * c + pbpCost(t, values[j]);
@@ -150,7 +155,8 @@ export function decodeScore(samples, key, { allowed = null, expect = null, trust
       if (j === 0 || D[j] < pre[j - 1]) { pre[j] = D[j]; preI[j] = j; } else { pre[j] = pre[j - 1]; preI[j] = preI[j - 1]; }
     }
     for (let j = 0; j < S; j++) {
-      let best = D[j], bi = j;                                         // bleibt (nie zurueck!)
+      let best = D[j], bi = j;                                         // bleibt
+      if (noDown !== true && !noDown?.[t]) for (let i = j + 1; i <= Math.min(S - 1, j + DN); i++) { const c = D[i] + DOWN; if (c < best) { best = c; bi = i; } }
       for (let i = Math.max(0, j - NEAR); i < j; i++) { const c = D[i] + up(i, j, dt); if (c < best) { best = c; bi = i; } }
       if (j - NEAR - 1 >= 0) { const i = preI[j - NEAR - 1], c = D[i] + up(i, j, dt); if (c < best) { best = c; bi = i; } }
       N[j] = best + obsCost(t, j);
@@ -173,7 +179,7 @@ export function decodeScore(samples, key, { allowed = null, expect = null, trust
       const P = probsOf(samples[u], key), o = P ? bestValue(P) : samples[u][k];
       if (Number.isFinite(o)) { seen++; if (o === to) agree++; }
     }
-    changes.push({ t: samples[t][0], from, to, flag: to - from > 3 ? 'sprung' : null, support: seen ? agree / seen : 0 });
+    changes.push({ t: samples[t][0], from, to, flag: to < from ? 'korrektur' : to - from > 3 ? 'sprung' : null, support: seen ? agree / seen : 0 });
   }
   // Bilder, zu denen der Stand gar nicht passt (verdeckt/unlesbar)
   const blocked = hasP ? path.map((p, t) => (obsCost(t, p) - pbpCost(t, values[p])) / (trust ? trust[t] || 1 : 1) >= OCC - 1e-9) : path.map((_, t) => !Number.isFinite(samples[t][k]));
@@ -204,16 +210,43 @@ export function scoreChanges(samples, opts = {}) {
  * eine minutenlang falsch gelesene Tafel einen Stand erzwingen, der nie wieder zurueckgeht.
  */
 function decodeBoth(samples, opts, exH, exA) {
-  const run = (trustH, trustA) => ({
-    home: decodeScore(samples, 'home', { allowed: opts.allowedHome, expect: exH, trust: trustH }),
-    away: decodeScore(samples, 'away', { allowed: opts.allowedAway, expect: exA, trust: trustA }),
+  const run = (trustH, trustA, noDown) => ({
+    home: decodeScore(samples, 'home', { allowed: opts.allowedHome, expect: exH, trust: trustH, noDown }),
+    away: decodeScore(samples, 'away', { allowed: opts.allowedAway, expect: exA, trust: trustA, noDown }),
   });
-  const first = run(null, null);
+  // 1. Durchgang ohne Korrekturen: findet unlesbare Bilder
+  const first = run(null, null, true);
   if (!samples.some((s) => s[5])) return first;              // alte Scans ohne Wahrscheinlichkeiten
   const bh = first.home.blocked, ba = first.away.blocked;
-  const tH = samples.map((_, i) => (ba[i] ? 0.3 : 1)), tA = samples.map((_, i) => (bh[i] ? 0.3 : 1));
-  if (!tH.some((v) => v < 1) && !tA.some((v) => v < 1)) return first;
-  return run(tH, tA);
+
+  // Korrektur (Punkte zurueck) nur, wo die Tafel sonst lesbar ist: passt bei BEIDEN Teams nichts,
+  // ist eher die Kamera verschoben als das Kampfgericht am Werk (+/- 3 Bilder Abstand).
+  const both = runsAtLeast(samples.map((_, i) => bh[i] && ba[i]), 5);   // echte unlesbare Strecke, kein Einzelrauschen
+  // Passt ein Team nicht, zaehlt das Bild beim anderen nur wenig; ist die Tafel laenger ganz unlesbar, gar nicht
+  const tH = samples.map((_, i) => (both[i] ? 0 : ba[i] ? 0.3 : 1)), tA = samples.map((_, i) => (both[i] ? 0 : bh[i] ? 0.3 : 1));
+  const noDown = both.map((_, i) => { for (let k = Math.max(0, i - 3); k <= Math.min(both.length - 1, i + 3); k++) if (both[k]) return true; return false; });
+  let res = run(tH, tA, noDown);
+  // Eine Korrektur ist EIN Schritt (1–3 Punkte). Mehrere Rueckschritte kurz hintereinander (oder zusammen
+  // mehr als 3 Punkte innerhalb einer Minute) sind Lesefehler: dort Korrekturen verbieten und neu rechnen.
+  for (let round = 0; round < 3; round++) {
+    let bad = false;
+    for (const side of ['home', 'away']) {
+      const downs = res[side].changes.filter((c) => c.to < c.from);
+      for (let i = 0; i < downs.length; i++) {
+        let sum = 0, j = i;
+        while (j < downs.length && downs[j].t - downs[i].t <= 60) { sum += downs[j].from - downs[j].to; j++; }
+        if (j - i < 2 && sum <= 3) continue;
+        bad = true;
+        for (let k = 0; k < samples.length; k++) if (samples[k][0] >= downs[i].t - 5 && samples[k][0] <= downs[j - 1].t + 5) noDown[k] = true;
+        i = j - 1;
+      }
+    }
+    if (!bad) break;
+    res = run(tH, tA, noDown);
+  }
+  // "blocked" bleibt das aus dem 1. Durchgang (wo die Tafel gar nicht zum Verlauf passt)
+  res.home.blocked = bh; res.away.blocked = ba;
+  return res;
 }
 
 /** Gespielte Sekunden seit Spielbeginn (FIBA: 4 x 10 min, Verlaengerung 5 min). sec = Restzeit. */
@@ -232,8 +265,8 @@ export function pbpExpect(events, period, clock, { tol = 8 } = {}) {
   if (!ev.length) return null;
   const at = (g) => { let lo = 0, hi = ev.length; while (lo < hi) { const m = (lo + hi) >> 1; if (ev[m][0] <= g) lo = m + 1; else hi = m; } return lo ? ev[lo - 1][1] : 0; };
   const sec = (txt) => (txt ? parseInt(txt.slice(0, -2) || '0', 10) * 60 + parseInt(txt.slice(-2), 10) : null);
-  return clock.text.map((txt, i) => {
-    if (clock.mode[i] === 'up' || !period[i]) return null;
+  return (clock.game || clock.text).map((txt, i) => {
+    if (!period[i]) return null;
     const c = sec(txt);
     if (c === null || c > (period[i] <= 4 ? 600 : 300)) return null;
     const g = elapsedOf(period[i], c);
@@ -296,24 +329,40 @@ function clockPatterns(sec, n) {
 }
 
 /**
- * Glaettet die Spieluhr. Die Uhr kann
+ * Glaettet die Spieluhr – mit Gedaechtnis fuer die echte Spielzeit.
+ * Die Anzeige kann
  * - im Takt der Videozeit rueckwaerts laufen (Spiel laeuft),
- * - stehen (Unterbrechung),
- * - vorwaerts laufen (Pausen-/Auszeit-Zaehler, z. B. nach Viertelende 0:00, 0:01, ...),
- * - springen (neues Viertel 10:00, Halbzeit, Schnitt im Video) – das kostet.
+ * - stehen (Unterbrechung, Freiwuerfe),
+ * - kurz von den Kampfrichtern korrigiert werden (ein paar Sekunden hoch oder runter, kostet etwas),
+ * - einen Auszeit-/Pausen-Zaehler zeigen: von 0:00 hoch (wie in der Halle) oder von 1:00/0:30/2:00 runter.
+ *   Waehrenddessen merkt sich die Suche die Spielzeit (g) und erwartet danach die Rueckkehr genau dorthin;
+ *   die Zaehler-Sekunden zaehlen nicht als Spielzeit,
+ * - springen (neues Viertel 10:00/5:00 nach Ablauf, Schnitt im Video) – das kostet.
+ * Bilder, in denen die Tafel unlesbar ist (blocked[t], z. B. Kamera verschoben), zaehlen nicht: Die Uhr laeuft
+ * dort nach den Regeln weiter, statt dem Unsinn zu folgen.
  * Flackernde Einzelbilder werden ueberstimmt; in der letzten Minute wird "55.2" als 55 s verstanden.
- * Rueckgabe: { text: ["915", ...] (wie bisher), mode: ['run'|'stop'|'up'|'jump', ...] }
+ * Rueckgabe: { text: angezeigte Uhr ["915", ...], game: echte Spielzeit (bei Auszeit-Zaehler die gemerkte),
+ *   mode: ['run'|'stop'|'korr'|'jump'|'aus-up'|'aus-down'|'aus-stop', ...], detour: [true, wenn Zaehler statt Spielzeit] }
  */
-export function decodeClockFull(samples, { beam = 160 } = {}) {
+const TIMEOUT_STARTS = [30, 60];                 // Auszeit-Zaehler (FIBA: 60 s), bei stehender Uhr
+const PAUSE_STARTS = [60, 90, 100, 120, 900];    // Pausen-Zaehler (2:00 Viertelpause, 15:00 Halbzeit), nur nach 0:00
+const isDetour = (m) => typeof m === 'string' && m.startsWith('aus');
+export function decodeClockFull(samples, { beam = 120, blocked = null } = {}) {
   const k = IDX.clock, T = samples.length;
-  const has = (t) => samples[t][k] || probsOf(samples[t], 'clock');
-  if (!T || !samples.some((_, t) => has(t))) return { text: samples.map(() => null), mode: samples.map(() => null) };
+  const PP = samples.map((s) => probsOf(s, 'clock'));             // einmal auslesen statt je Kandidat
+  const has = (t) => samples[t][k] || PP[t];
+  // Tafel dunkel (alle Stellen am ehesten leer, z. B. waehrend einer Auszeit): keine Aussage ueber die Zeit,
+  // aber die Spieluhr laeuft dann so gut wie nie -> "steht" ist billiger als "laeuft"
+  const dark = PP.map((P) => !!P && P.every((m) => { let b = 'x'; for (const ch in m) if (m[ch] < m[b]) b = ch; return b === 'x'; }));
+  const empty = { text: samples.map(() => null), game: samples.map(() => null), mode: samples.map(() => null), detour: samples.map(() => false) };
+  if (!T || !samples.some((_, t) => has(t))) return empty;
   // Basketball (FIBA): Viertel 10:00, Verlaengerung 5:00, Pausen-Uhren bis 15:00. Groessere Werte sind fast immer Lesefehler.
   const prior = (c) => (c <= 600 ? 0 : c <= 900 ? 0.5 : c <= 1200 ? 2 : 6);
   const obsCost = (t, c) => {
     const A = anchorOf(samples[t], 'clock');
     if (A !== undefined) return clockText(c) === A ? 0 : 1000;
-    const P = probsOf(samples[t], 'clock');
+    if (blocked?.[t] || dark[t]) return NULL_COST + prior(c);    // Tafel unlesbar/dunkel: keine Aussage
+    const P = PP[t];
     const Q = secondOf(samples[t], 'clock'), qs = Q ? paddleClock(Q.txt) : null;
     const q = qs?.length ? (qs.includes(c) ? 0 : 0.5 + 1.5 * Q.conf) : 0;
     if (P) { let m = CAP * P.length; for (const p of clockPatterns(c, P.length)) m = Math.min(m, patternCost(P, p)); return Math.min(3.5, 0.6 * m) + prior(c) + q; }
@@ -323,8 +372,9 @@ export function decodeClockFull(samples, { beam = 160 } = {}) {
     return readingCost(o.replace(/x/g, ''), clockText(c));
   };
   const seeds = (t) => {
+    if (blocked?.[t] || dark[t]) return [];
     const out = new Set(clockReadings(samples[t][k]));
-    const P = probsOf(samples[t], 'clock');
+    const P = PP[t];
     if (P) {
       // beste und zweitbeste Lesart je Platz
       const opts = P.map((m) => Object.keys(m).sort((a, b) => m[a] - m[b]).slice(0, 2));
@@ -339,41 +389,100 @@ export function decodeClockFull(samples, { beam = 160 } = {}) {
     if (A !== undefined) { const v = parseInt(A.slice(0, -2) || '0', 10) * 60 + parseInt(A.slice(-2), 10); if (Number.isFinite(v)) out.add(v); }
     return [...out].filter((v) => v <= 3600);
   };
+  // Uebergang p -> (c, g). Rueckgabe [Kosten, Modus, neues g] oder null.
+  let darkNow = false, blockedNow = false, gapEnd = false;
+  const step = (p, c, dt) => {
+    const fall = p.c - c, near = (x) => Math.abs(x - dt) <= 1;
+    if (p.g < 0) {
+      // Tafel unlesbar: die Uhr kann gelaufen sein oder gestanden haben – beides gleich teuer
+      if (blockedNow && fall === 0) return [0, 'stop', -1];
+      if (blockedNow && fall > 0 && near(fall)) return [0, 'run', -1];
+      // Erstes lesbares Bild nach der Luecke zeigt einen Zaehler (Auszeit lief schon): Einstieg mitten im Zaehler
+      if (gapEnd && c < p.c - dt - 1 && c <= 120) return [2.5, 'aus-stop', p.c];
+      // Spielzeit wird angezeigt
+      if (fall > 0 && near(fall)) return [(fall === dt ? 0 : 0.3) + (darkNow ? 0.4 : 0), 'run', -1];
+      if (fall === 0) return [p.mode === 'stop' || p.mode === 'jump' || p.mode === 'korr' ? 0.1 : 0.4, 'stop', -1];
+      // Zaehler startet: von 0:00 hoch (Auszeit, oder Pause wenn die Uhr abgelaufen war) bzw. 1:00/0:30 … runter
+      // Auszeit gibt es nur bei stehender Uhr: Zaehler direkt aus laufender Uhr ist unwahrscheinlich
+      const fromRun = p.mode === 'run' && p.c > 2 ? 2.5 : 0;
+      if (c <= 2 && p.c > 2) return [1.6 + fromRun, c === 0 ? 'aus-stop' : 'aus-up', p.c];
+      if (c <= 2 && p.c <= 2 && fall < 0) return [0.6, 'aus-up', p.c];        // abgelaufen (0:00) -> Pausen-Zaehler
+      if (p.c <= 1 && PAUSE_STARTS.some((v) => Math.abs(v - c) <= 1)) return [1.2, 'aus-down', p.c];
+      // Zaehler startet bei genau 1:00/0:30 (oder 1 s spaeter abgelesen) – nicht bei 1:01
+      if (TIMEOUT_STARTS.some((v) => v - c >= 0 && v - c <= 1) && Math.abs(fall) > dt + 1) return [2.2 + fromRun, 'aus-down', p.c];
+      // neues Viertel / Verlaengerung nach Ablauf
+      if (p.c <= 1 && (c === 600 || c === 300)) return [0.8, 'jump', -1];
+      // Korrektur der Kampfrichter (Uhr stand, ein paar Sekunden anders)
+      if (-fall >= 1 && -fall <= 15 && p.mode !== 'run') return [2.2 + 0.05 * -fall, 'korr', -1];
+      if (fall > dt + 1 && fall - dt <= 15 && p.mode !== 'run') return [2.6 + 0.05 * (fall - dt), 'korr', -1];
+      if (fall > 0) return [6 + 0.01 * fall, 'jump', -1];                    // Sprung runter (Schnitt im Video, selten)
+      return [7, 'jump', -1];                                                // Sprung hoch
+    }
+    // Zaehler wird angezeigt, Spielzeit p.g gemerkt
+    if (c === p.g) return [0.3, 'stop', -1];                                 // zurueck zur Spielzeit
+    if (p.g <= 1 && (c === 600 || c === 300)) return [0.5, 'jump', -1];       // nach der Pause: neues Viertel
+    // Zaehler laeuft: fast so billig wie die Spielzeit (kleiner Aufschlag, damit sehr lange Umwege verlieren)
+    if (-fall > 0 && near(-fall)) return [p.mode === 'aus-down' ? 1.5 : -fall === dt ? 0.02 : 0.3, 'aus-up', p.g];
+    if (fall > 0 && near(fall)) return [p.mode === 'aus-up' ? 1.5 : fall === dt ? 0.02 : 0.3, 'aus-down', p.g];
+    if (fall === 0) return [p.mode === 'aus-stop' || p.mode === 'aus-dunkel' ? 0.12 : 0.45, 'aus-stop', p.g]; // nie billiger als Spielzeit steht
+    if (Math.abs(p.g - c) <= 3) return [3, 'korr', -1];                      // zurueck, Uhr leicht korrigiert
+    return [7, 'jump', -1];                                                  // Zaehler abgebrochen, woanders weiter (selten)
+  };
   const steps = [];
   let cur = [];
-  for (const c of new Set(seeds(0))) cur.push({ c, cost: obsCost(0, c), prev: -1, mode: 'jump' });
-  if (!cur.length) cur.push({ c: 600, cost: NULL_COST + 3, prev: -1, mode: 'jump' });
+  for (const c of new Set(seeds(0))) cur.push({ c, g: -1, cost: obsCost(0, c), prev: -1, mode: 'jump' });
+  if (!cur.length) cur.push({ c: 600, g: -1, cost: NULL_COST + 3, prev: -1, mode: 'jump' });
   steps.push(cur);
   for (let t = 1; t < T; t++) {
     const dt = Math.max(1, Math.round(samples[t][0] - samples[t - 1][0]));
-    const cand = new Set(seeds(t));
-    for (const p of cur) { cand.add(p.c); for (const d of [dt - 1, dt, dt + 1]) { if (p.c - d >= 0) cand.add(p.c - d); cand.add(p.c + d); } }
-    const next = [];
-    for (const c of cand) {
-      let best = Infinity, bi = -1, bm = 'stop';
-      cur.forEach((p, i) => {
-        const fall = p.c - c;
-        let tr, m;
-        if (Math.abs(fall - dt) <= 1 && fall > 0) { tr = p.mode === 'up' ? 1.5 : 0; m = 'run'; }      // Uhr laeuft
-        else if (fall === 0) { tr = p.mode === 'stop' || p.mode === 'jump' ? 0.1 : 0.4; m = 'stop'; } // Uhr steht
-        else if (Math.abs(-fall - dt) <= 1) { tr = p.mode === 'up' ? 0.2 : 4; m = 'up'; }              // zaehlt hoch (Pause)
-        else if (fall > 0) { tr = c <= 1 ? 3 : 3 + 0.01 * fall; m = 'jump'; }                          // Sprung runter (Schnitt; 0:00 = Auszeit-/Pausenzaehler startet)
-        else { tr = 5; m = 'jump'; }                                                                     // Sprung hoch (neues Viertel)
-        const v = p.cost + tr;
-        if (v < best) { best = v; bi = i; bm = m; }
-      });
-      next.push({ c, cost: best + obsCost(t, c), prev: bi, mode: bm });
+    // Schnell: jeder Zustand prueft nur seine naheliegenden Nachfolger (laeuft, steht, Zaehler, Rueckkehr,
+    // Viertelwechsel); Spruenge/Korrekturen nur zu Werten, die in diesem Bild auch gelesen wurden (seeds).
+    const sd = [...new Set(seeds(t))];
+    darkNow = dark[t];
+    blockedNow = !!blocked?.[t];
+    gapEnd = !!blocked?.[t - 1] && !blockedNow;
+    const ocCache = new Map();
+    const oc = (c) => { let v = ocCache.get(c); if (v === undefined) { v = obsCost(t, c); ocCache.set(c, v); } return v; };
+    const best = new Map();
+    const tryStep = (p, i, c) => {
+      if (c < 0) return;
+      const r = step(p, c, dt);
+      if (!r) return;
+      const v = p.cost + r[0] + oc(c), key = c * 8192 + r[2] + 1;
+      const e = best.get(key);
+      if (!e || v < e.cost) best.set(key, { c, g: r[2], cost: v, prev: i, mode: r[1] });
+    };
+    const local = [];
+    for (let i = 0; i < cur.length; i++) {
+      const p = cur[i];
+      local.length = 0;
+      local.push(p.c, 0, 1, 2);
+      for (let d = dt - 1; d <= dt + 1; d++) local.push(p.c - d, p.c + d);
+      if (p.g >= 0) local.push(p.g);
+      if (p.c <= 1 || p.g <= 1 && p.g >= 0) local.push(600, 300);
+      if (p.g < 0) for (const v of p.c <= 1 ? PAUSE_STARTS : TIMEOUT_STARTS) local.push(v);
+      for (const c of local) tryStep(p, i, c);
+      for (const c of sd) tryStep(p, i, c);
     }
-    next.sort((a, b) => a.cost - b.cost);
-    cur = next.slice(0, beam);
+    cur = [...best.values()].sort((a, b) => a.cost - b.cost).slice(0, beam);
     steps.push(cur);
   }
-  const text = new Array(T), mode = new Array(T);
+  const text = new Array(T), game = new Array(T), mode = new Array(T), detour = new Array(T);
   let idx = 0;
-  for (let t = T - 1; t >= 0; t--) { const e = steps[t][idx]; text[t] = clockText(e.c); mode[t] = e.mode; idx = e.prev; }
+  for (let t = T - 1; t >= 0; t--) {
+    const e = steps[t][idx];
+    text[t] = clockText(e.c); mode[t] = e.mode; detour[t] = e.g >= 0; game[t] = clockText(e.g >= 0 ? e.g : e.c); idx = e.prev;
+  }
+  for (let i = 0; i < T;) {
+    if (!dark[i]) { i++; continue; }
+    let j = i;
+    while (j < T && dark[j]) j++;
+    if (j - i >= 10) for (let u = i; u < j; u++) if (!detour[u] && (mode[u] === 'stop' || mode[u] === 'run' && u > i && text[u] === text[u - 1])) { mode[u] = 'aus-dunkel'; detour[u] = true; }
+    i = j;
+  }
   let seen = false;
-  for (let t = 0; t < T; t++) { if (has(t)) seen = true; if (!seen) { text[t] = null; mode[t] = null; } }
-  return { text, mode };
+  for (let t = 0; t < T; t++) { if (has(t)) seen = true; if (!seen) { text[t] = null; game[t] = null; mode[t] = null; detour[t] = false; } }
+  return { text, game, mode, detour };
 }
 
 /** Wie bisher: nur die Uhr-Texte ("915" fuer 9:15). */
@@ -387,11 +496,18 @@ export function periodStarts(samples, clock = decodeClockFull(samples)) {
   const sec = (txt) => (txt ? parseInt(txt.slice(0, -2) || '0', 10) * 60 + parseInt(txt.slice(-2), 10) : null);
   const out = [];
   let low = false, lastStart = -Infinity;
+  const G = clock.game || clock.text;
   for (let t = 0; t < samples.length; t++) {
-    const c = sec(clock.text[t]);
+    const c = sec(G[t]);
     if (c === null) continue;
     if (c <= 90) low = true;                                  // Uhr war (fast) abgelaufen
     if (low && (Math.abs(c - 600) <= 2 || Math.abs(c - 300) <= 2) && samples[t][0] - lastStart > 120) {
+      // Ein Viertel beginnt erst, wenn seine Uhr auch laeuft (nach dem Schlusspfiff steht 0:00 – das kann
+      // wie 10:00 ohne sichtbare 1 aussehen): spaeter muss die Uhr mind. 15 s unter den Startwert fallen
+      const top = Math.abs(c - 600) <= 2 ? 600 : 300;
+      let runs = false;
+      for (let u = t + 1; u < samples.length; u++) { const v = sec(G[u]); if (v !== null && v <= top - 15 && v > 90) { runs = true; break; } if (v !== null && v <= 1 && clock.mode?.[u] !== 'aus-up') { const w = sec(G[u - 1]); if (w !== null && w <= 1) break; } }
+      if (!runs) continue;
       out.push(t); low = false; lastStart = samples[t][0];
     }
   }
@@ -505,35 +621,36 @@ export function decodeShot(samples) {
 }
 
 /**
- * Unterbrechungen aus der Spieluhr: Auszeit (Uhr steht lange mitten im Viertel) und Pause
- * (Uhr bei 0:00 oder zaehlt hoch, zwischen den Vierteln). Rueckgabe: [{ from, to, kind: 'auszeit'|'pause' }]
+ * Unterbrechungen aus der Spieluhr: Solange die Tafel einen Zaehler statt der Spielzeit zeigt (Auszeit-/Pausen-Zaehler,
+ * hoch oder runter), ist Unterbrechung. War die Spielzeit dabei abgelaufen (0:00) = Pause, sonst Auszeit.
+ * Rueckgabe: [{ from, to, kind: 'auszeit'|'pause', clock: gemerkte Spielzeit "523" }]
  */
-export function findBreaks(samples, clock = decodeClockFull(samples), { minUp = 55 } = {}) {
-  // In der Halle zaehlt die Uhr bei Auszeiten und Pausen sichtbar hoch (0:00, 0:01, ...).
-  // Auszeit/Pause nur, wenn sie dabei mindestens etwa 1 Minute hochlaeuft. Lief die Spieluhr davor ab (0:00) = Pause.
+export function findBreaks(samples, clock = decodeClockFull(samples), { minLen = 20 } = {}) {
+  const out = [], T = samples.length, det = clock.detour || [];
   const sec = (txt) => (txt ? parseInt(txt.slice(0, -2) || '0', 10) * 60 + parseInt(txt.slice(-2), 10) : null);
-  const T = samples.length, raw = clock.text.map(sec), out = [];
-  // Ausreisser glaetten (Median aus 5)
-  const v = raw.map((_, i) => {
-    const w = raw.slice(Math.max(0, i - 2), i + 3).filter((x) => x !== null).sort((p, q) => p - q);
-    return w.length ? w[w.length >> 1] : null;
-  });
   let i = 0;
   while (i < T) {
-    if (v[i] === null || v[i] > 5) { i++; continue; }          // Zaehler beginnt bei 0:00
-    let j = i, top = v[i], miss = 0, k = i;
-    while (k + 1 < T && miss <= 3) {
-      k++;
-      const dt = Math.max(1, Math.round(samples[k][0] - samples[k - 1][0]));
-      if (v[k] !== null && v[k] >= top && v[k] <= top + dt * 3 + 2) { if (v[k] > top) { top = v[k]; j = k; } miss = 0; } else miss++;
+    if (!det[i]) { i++; continue; }
+    let j = i;
+    while (j + 1 < T && det[j + 1]) j++;
+    if (samples[j][0] - samples[i][0] >= minLen) {
+      const g = sec(clock.game[i]);
+      out.push({ from: samples[i][0], to: samples[j][0], kind: g !== null && g <= 1 ? 'pause' : 'auszeit', clock: clock.game[i] });
     }
-    if (top - v[i] >= minUp) {
-      // Pause, wenn danach ein neues Viertel beginnt (Uhr zeigt 10:00 bzw. 5:00), sonst Auszeit
-      let next = false;
-      for (let q = j + 1; q < T && samples[q][0] - samples[j][0] <= 40; q++) if (raw[q] === 600 || raw[q] === 300) { next = true; break; }
-      out.push({ from: samples[i][0], to: samples[j][0], kind: next ? 'pause' : 'auszeit' });
-      i = j + 1;
-    } else i++;
+    i = j + 1;
+  }
+  return out;
+}
+
+/** Nur Abschnitte von mindestens n aufeinanderfolgenden true behalten. */
+function runsAtLeast(mask, n) {
+  const out = mask.map(() => false);
+  for (let i = 0; i < mask.length;) {
+    if (!mask[i]) { i++; continue; }
+    let j = i;
+    while (j < mask.length && mask[j]) j++;
+    if (j - i >= n) for (let k = i; k < j; k++) out[k] = true;
+    i = j;
   }
   return out;
 }
@@ -544,16 +661,49 @@ export function analyse(samples, opts = {}) {
   const key = `${samples.length}|${optKey(opts)}`;
   const c = fullCache.get(samples);
   if (c && c.key === key) return c.res;
-  const clock = decodeClockFull(samples), starts = periodStarts(samples, clock);
-  const period = decodePeriod(samples, { starts });
+  // 1) Punkte ohne Play-by-Play: zeigt auch, wo die Tafel unlesbar ist (beide Staende passen gar nicht)
+  const first = decodeBoth(samples, opts, null, null);
+  // Einzelne Bilder sind oft nur Rauschen; unlesbar heisst: mindestens 3 Bilder am Stueck passt bei beiden nichts
+  const raw = samples.map((_, i) => !!(first.home.blocked?.[i] && first.away.blocked?.[i]));
+  const blocked = runsAtLeast(raw, 3);
+  // 2) Uhr (unlesbare Bilder zaehlen nicht), Viertel
+  const clock = decodeClockFull(samples, { blocked });
+  // Laenger unlesbar (ab 5 Bildern): keine Uhrzeit erfinden – "unlesbar" melden
+  const longGap = runsAtLeast(raw, 5);
+  for (let i = 0; i < samples.length; i++) if (longGap[i]) { clock.text[i] = null; clock.game[i] = null; clock.mode[i] = 'unlesbar'; clock.detour[i] = false; }
+  const starts = periodStarts(samples, clock);
+  // Steht nach Ablauf "10:00"/"5:00", ohne dass dort ein Viertel beginnt (Uhr laeuft nie), war es 0:00
+  // (z. B. nach dem Schlusspfiff: die dunkle 1 ist nicht von 10:00 zu unterscheiden)
+  {
+    const S = new Set(starts);
+    for (let i = 1; i < samples.length; i++) {
+      if ((clock.game[i] !== '1000' && clock.game[i] !== '500') || clock.detour[i]) continue;
+      let p = i - 1;
+      while (p >= 0 && clock.game[p] === null) p--;
+      if (p < 0 || !['000', '001'].includes(clock.game[p])) continue;
+      let j = i, hit = false;
+      while (j < samples.length && clock.game[j] === clock.game[i]) { if (S.has(j)) hit = true; j++; }
+      if (hit) { i = j; continue; }
+      const v = clock.game[i];
+      for (let u = i; u < samples.length && (clock.game[u] === v || clock.detour[u]); u++) {
+        if (clock.game[u] === v) clock.game[u] = '000';
+        if (clock.text[u] === v) { clock.text[u] = '000'; clock.mode[u] = 'stop'; }
+      }
+    }
+  }
+  // Viertel und Teamfouls: unlesbare Strecken nicht mitlesen (sonst z. B. "Viertel 8" bei verschobener Kamera)
+  const ms = longGap.some(Boolean) ? samples.map((x, i) => (longGap[i] ? [x[0], null, null, null, null, null] : x)) : samples;
+  const period = decodePeriod(ms, { starts });
+  // 3) Mit Play-by-Play: Stand muss zur Spielzeit passen
   const exH = opts.pbpHome?.length ? pbpExpect(opts.pbpHome, period, clock) : null;
   const exA = opts.pbpAway?.length ? pbpExpect(opts.pbpAway, period, clock) : null;
-  const score = decodeBoth(samples, opts, exH, exA);
+  const score = exH || exA ? decodeBoth(samples, opts, exH, exA) : first;
   const res = {
     score, clock, starts, period,
-    foulsHome: decodeFouls(samples, 'foulsHome', { starts }),
-    foulsAway: decodeFouls(samples, 'foulsAway', { starts }),
+    foulsHome: decodeFouls(ms, 'foulsHome', { starts }),
+    foulsAway: decodeFouls(ms, 'foulsAway', { starts }),
     breaks: findBreaks(samples, clock),
+    blocked, unreadable: longGap,
   };
   fullCache.set(samples, { key, res });
   return res;
@@ -565,7 +715,8 @@ export function analyse(samples, opts = {}) {
  */
 export function smoothSamples(samples, opts = {}) {
   const a = analyse(samples, opts);
-  return samples.map((s, i) => [s[0], a.score.home.path[i] ?? null, a.score.away.path[i] ?? null, a.clock.text[i], a.period[i] ?? null, a.clock.mode[i], a.foulsHome[i] ?? null, a.foulsAway[i] ?? null, null]);
+  // Uhr = echte Spielzeit (waehrend Auszeit-Zaehler die gemerkte), damit Play-by-Play und Video zusammenpassen
+  return samples.map((s, i) => [s[0], a.score.home.path[i] ?? null, a.score.away.path[i] ?? null, a.clock.game[i], a.period[i] ?? null, a.clock.mode[i], a.foulsHome[i] ?? null, a.foulsAway[i] ?? null, null]);
 }
 
 /** Naechste gelesene Spieluhr/Viertel zu einer Videozeit (innerhalb von `win` Sekunden). */
@@ -632,4 +783,77 @@ export function accuracy(samples, opts = {}) {
   }
   if (!n) return null;
   return { n, home: h / n, away: w / n, both: b / n, rawHome: nrh ? rh / nrh : null, rawAway: nra ? ra / nra : null };
+}
+
+/**
+ * Verlaufs-Liste zum Synchronisieren mit anderen Daten (Play-by-Play, Statistik, Video-Schnitt):
+ * eine Zeile je Ereignis – Start, Korb, Korrektur, Auszeit/Pause (Beginn+Ende), Viertelbeginn,
+ * Uhr-Korrektur, Tafel unlesbar, jede volle Spielminute, Ende.
+ * Jede Zeile: Videozeit, Viertel, Spieluhr (echte Restzeit, auch waehrend Auszeit-Zaehler), gespielte Zeit
+ * seit Spielbeginn, Stand, Teamfouls und was passiert ist.
+ * Rueckgabe: [{ videozeit_s, videozeit, viertel, spieluhr, spielzeit_s, spielzeit, heim, gast,
+ *              fouls_heim, fouls_gast, ereignis, team, punkte, info }]
+ */
+export function verlauf(samples, opts = {}) {
+  const T = samples.length;
+  if (!T) return [];
+  const a = analyse(samples, opts);
+  const sec = (txt) => (txt ? parseInt(txt.slice(0, -2) || '0', 10) * 60 + parseInt(txt.slice(-2), 10) : null);
+  const mmss = (s) => (s === null || s === undefined ? null : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`);
+  const H = a.score.home.path, A = a.score.away.path;
+  const rows = [];
+  const row = (i, ereignis, extra = {}) => {
+    const g = sec(a.clock.game[i]), q = a.period[i] ?? null;
+    const el = q && g !== null ? elapsedOf(q, g) : null;
+    rows.push({
+      videozeit_s: Math.round(samples[i][0] * 10) / 10, videozeit: mmss(samples[i][0]),
+      viertel: q, spieluhr: mmss(g), spielzeit_s: el, spielzeit: mmss(el),
+      heim: H[i] ?? null, gast: A[i] ?? null, fouls_heim: a.foulsHome[i] ?? null, fouls_gast: a.foulsAway[i] ?? null,
+      ereignis, team: null, punkte: null, info: null, ...extra,
+    });
+  };
+  // erstes Bild mit Spielzeit = Start
+  let first = a.clock.game.findIndex((v) => v !== null);
+  if (first < 0) first = 0;
+  row(first, 'start');
+  const startSet = new Set(a.starts);
+  let gapFrom = -1;
+  const brk = a.breaks.map((b) => ({ ...b, i0: samples.findIndex((s) => s[0] >= b.from), i1: samples.findIndex((s) => s[0] >= b.to) }));
+  for (let i = first + 1; i < T; i++) {
+    if (startSet.has(i)) row(i, 'viertel', { info: `Viertel ${a.period[i] ?? ''} beginnt` });
+    for (const b of brk) {
+      if (b.i0 === i) row(i, b.kind, { info: `${b.kind === 'pause' ? 'Pause' : 'Auszeit'} beginnt (Spieluhr ${mmss(sec(b.clock))})` });
+      if (b.i1 === i) row(i, `${b.kind}-ende`, { info: `${b.kind === 'pause' ? 'Pause' : 'Auszeit'} vorbei (${Math.round(b.to - b.from)} s)` });
+    }
+    const gap = a.unreadable?.[i];
+    if (gap && !a.unreadable[i - 1]) gapFrom = i - 1;                       // Stand vor der Luecke merken
+    if (!gap && a.unreadable?.[i - 1] && gapFrom >= 0) {
+      for (const [P, team] of [[H, 'heim'], [A, 'gast']]) {
+        const d = (P[i] ?? 0) - (P[gapFrom] ?? 0);
+        if (d) row(i, d > 0 ? 'korb' : 'korrektur', { team, punkte: d, info: 'waehrend die Tafel unlesbar war (genaue Zeit unbekannt)' });
+      }
+      gapFrom = -1;
+    }
+    for (const [side, P, team] of [['home', H, 'heim'], ['away', A, 'gast']]) {
+      if (gap || a.unreadable?.[i - 1]) continue;
+      if (P[i] === null || P[i - 1] === null || P[i] === P[i - 1]) continue;
+      const d = P[i] - P[i - 1];
+      row(i, d > 0 ? 'korb' : 'korrektur', { team, punkte: d, info: d > 0 ? (d > 3 ? 'mehrere Koerbe (Luecke im Scan)' : null) : 'Kampfgericht nimmt Punkte zurueck' });
+    }
+    if (a.clock.mode[i] === 'korr') {
+      const d = sec(a.clock.game[i]) - sec(a.clock.game[i - 1]);
+      if (Math.abs(d) >= 2) row(i, 'uhr-korrektur', { info: `Uhr ${d > 0 ? '+' : ''}${d} s korrigiert auf ${mmss(sec(a.clock.game[i]))}` });
+    }
+    if (a.clock.mode[i] === 'unlesbar' && a.clock.mode[i - 1] !== 'unlesbar') row(i, 'unlesbar', { heim: H[i - 1] ?? null, gast: A[i - 1] ?? null, info: 'Tafel nicht lesbar (Kamera verschoben/verdeckt)' });
+    if (a.clock.mode[i] !== 'unlesbar' && a.clock.mode[i - 1] === 'unlesbar') row(i, 'lesbar', { info: 'Tafel wieder lesbar' });
+    // volle Spielminute: echte Spieluhr laeuft ueber x:00 (nicht waehrend Auszeit-Zaehler)
+    const g0 = sec(a.clock.game[i - 1]), g1 = sec(a.clock.game[i]);
+    if (g0 !== null && g1 !== null && g1 < g0 && g0 - g1 <= 3 && !a.clock.detour[i] && Math.floor((g0 - 1) / 60) !== Math.floor((g1 - 1) / 60) && g1 > 0) {
+      row(i, 'minute', { info: `noch ${Math.ceil(g1 / 60)} min im Viertel` });
+    }
+  }
+  let last = T - 1;
+  while (last > 0 && a.clock.game[last] === null) last--;
+  row(last, 'ende');
+  return rows;
 }
