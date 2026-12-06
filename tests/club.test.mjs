@@ -77,10 +77,10 @@ eq(C.reportClass(r), 'U16', 'Altersklasse');
 // Listen vom Verband / Bogen / Texterkennung
 const L = (x) => C.parseRosterLine(x);
 eq(L('7 Max Muster'), { nr: 7, name: 'Max Muster' }, 'Liste: Nummer Name');
-eq(L('#07 | Muster, Max | 2010'), { nr: 7, name: 'Max Muster', jahrgang: '2010' }, 'Liste: Tabelle mit Strichen');
-eq(L('Muster, Max   12.03.2010   1234567'), { nr: null, name: 'Max Muster', jahrgang: '2010' }, 'Verbandsliste: Geburtsdatum, Passnummer');
+eq(L('#07 | Muster, Max | 2010'), { nr: 7, name: 'Max Muster', vor: 'Max', nach: 'Muster', jahrgang: '2010' }, 'Liste: Tabelle mit Strichen');
+eq(L('Muster, Max   12.03.2010   1234567'), { nr: null, name: 'Max Muster', vor: 'Max', nach: 'Muster', jahrgang: '2010' }, 'Verbandsliste: Geburtsdatum, Passnummer');
 eq(L('Max Muster (Jg. 2011)'), { nr: null, name: 'Max Muster', jahrgang: '2011' }, 'Jahrgang in Klammern');
-eq(L('Muster\tMax\t2010'), { nr: null, name: 'Max Muster', jahrgang: '2010' }, 'Spalten Nachname/Vorname');
+eq(L('Muster\tMax\t2010'), { nr: null, name: 'Max Muster', vor: 'Max', nach: 'Muster', jahrgang: '2010' }, 'Spalten Nachname/Vorname');
 eq(L('Tom Beispiel 13'), { nr: 13, name: 'Tom Beispiel' }, 'Nummer hinten');
 eq(L('Nr. Name Jahrgang'), null, 'Kopfzeile');
 eq(L('12 3 0'), null, 'nur Zahlen');
@@ -91,6 +91,19 @@ eq(C.strictSameName('Jonas Huber', 'Jonas Brandt'), false, 'streng: anderer Nach
 eq(C.strictSameName('Tim Huber', 'Jonas Huber'), false, 'streng: anderer Vorname');
 const ab = C.absorbPending([{ nr: 10, name: 'Jonas Huber' }, { nr: 7, name: 'Leon Brandt' }], [{ name: 'Huber, Jonas', jahrgang: '2010' }, { name: 'Sam Lindner', jahrgang: '2011' }]);
 eq([ab.roster.find((p) => p.nr === 10).jahrgang, ab.pending.map((p) => p.name)], ['2010', ['Sam Lindner']], 'Spieler ohne Nummer bekommen sie aus dem Bericht');
+
+// Screenshot einer Kaderliste "Nachname | Vorname" (Texterkennung, Namen anonymisiert)
+const ocrWords = JSON.parse(fs.readFileSync(new URL('./fixtures/ocr_kaderliste.json', import.meta.url)));
+const ocr = C.parseRosterSmart(C.ocrToLines(ocrWords).join('\n'));
+eq(ocr.length, 18, 'Screenshot: 18 Spieler');
+eq([ocr[0].name, ocr[4].name, ocr[10].name, ocr[17].name], ['Noah Adler', 'Ben Karl Dorn', 'Mateo Felix Jung Lorenz', 'Erik Vogt'], 'Screenshot: Vor-/Nachname, Doppelnamen');
+eq([ocr[10].vor, ocr[10].nach], ['Mateo Felix', 'Jung Lorenz'], 'Screenshot: Doppelname getrennt');
+// Nur Text, Kopfzeile auf zwei Zeilen verteilt (so liefert die Texterkennung ohne Positionen)
+eq(C.parseRosterSmart('4 Nachname\n\n* Vorname\n\nAdler Noah\nDorn Ben Karl').map((p) => p.name), ['Noah Adler', 'Ben Karl Dorn'], 'Text: Kopfzeile Nachname/Vorname');
+eq(C.parseRosterSmart('Vorname Nachname\nMax Muster').map((p) => p.name), ['Max Muster'], 'Kopfzeile Vorname/Nachname');
+eq(C.parseRosterSmart('Nr | Name | Vorname | Jahrgang\n7 | Muster | Max | 2010'), [{ nr: 7, name: 'Max Muster', vor: 'Max', nach: 'Muster', jahrgang: '2010' }], 'Kopfzeile Nr/Name/Vorname/Jahrgang');
+eq(C.headerRoles('▲ Nachname ◆ Vorname'), ['nach', 'vor'], 'Kopfzeile mit Sortier-Pfeilen');
+eq(C.headerRoles('Huber Jonas'), null, 'Datenzeile ist keine Kopfzeile');
 
 console.log(fails ? `${fails} Fehler` : 'Alle Verein-Tests bestanden');
 if (fails) process.exitCode = 1;
