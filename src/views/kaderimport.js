@@ -1,0 +1,122 @@
+// Kader automatisch erstellen lassen – statt jeden Spieler abzutippen:
+//   📄 Spielbericht (TeamSL-PDF): beide Teams werden gelesen, das eigene erkannt
+//   📷 Foto / Screenshot: Spielerliste, Verbandsseite oder Spielberichtsbogen – Texterkennung im Browser (Tesseract)
+//   📋 Liste einfügen: z. B. von basketball-bund.net / aus dem Teammanager kopiert
+// Alles läuft auf dem Gerät, nichts wird hochgeladen. Ergebnis: onPlayers(players, info) mit players [{ nr|null, name, jahrgang? }].
+import { h, clear, toast } from '../ui/dom.js';
+import { pdfWords } from '../core/pdf-words.js';
+import { parseReport } from '../core/report-parse.js';
+import { loadLib } from '../core/cdn.js';
+import { teamsFromReport, guessOwnKey, reportClass, parseRosterSmart } from '../core/club.js';
+
+/** names: Vereins-/Mannschaftsnamen, um im Spielbericht das eigene Team zu finden. */
+export function kaderImport({ names = [], onPlayers, compact = false }) {
+  const pdf = h('input', { type: 'file', accept: 'application/pdf,.pdf', style: { display: 'none' } });
+  const img = h('input', { type: 'file', accept: 'image/*', multiple: true, style: { display: 'none' } });
+  const status = h('div', { class: 'small muted', role: 'status', 'aria-live': 'polite' });
+  const choose = h('div', { class: 'stack' });
+  const pasteBox = h('div', { class: 'stack', style: { display: 'none' } });
+  const ta = h('textarea', { rows: 6, placeholder: 'Liste hier einfügen, z. B. von basketball-bund.net kopiert:\nMuster, Max   12.03.2010\n7 Tom Beispiel\n#13 | Huber, Jonas | 2011' });
+  pasteBox.append(ta, h('div', { class: 'row' },
+    h('button', { class: 'btn primary', type: 'button', onClick: () => {
+      const ps = parseRosterSmart(ta.value);
+      if (!ps.length) return toast('In der Liste wurden keine Namen erkannt.', 'err');
+      done(ps, { source: 'liste' });
+      ta.value = ''; pasteBox.style.display = 'none';
+    } }, 'Spieler erkennen'),
+    h('button', { class: 'btn ghost', type: 'button', onClick: () => { pasteBox.style.display = 'none'; } }, 'Abbrechen')));
+
+  function done(players, info) {
+    const without = players.filter((p) => p.nr === null).length;
+    status.textContent = `${players.length} Spieler erkannt${without ? ` – ${without} ohne Nummer (Nummer eintragen oder sie kommt mit dem ersten Spielbericht)` : ''}. Bitte kurz prüfen.`;
+    onPlayers(players, info);
+  }
+
+  // ---- Spielbericht / Liste als PDF ----
+  pdf.addEventListener('change', async () => {
+    const file = pdf.files[0]; pdf.value = '';
+    if (!file) return;
+    clear(choose); status.textContent = 'Lese PDF …';
+    try {
+      const { words } = await pdfWords(file);
+      let report = null;
+      try { report = parseReport(words); } catch { report = null; }
+      const teams = report ? teamsFromReport(report).filter((t) => t.players.length) : [];
+      if (!teams.length) {
+        // Kein Spielbericht: als Liste lesen (z. B. Kaderliste vom Verband als PDF)
+        const ps = parseRosterSmart(pdfLines(words).join('\n'));
+        if (!ps.length) { status.textContent = 'In diesem PDF wurden keine Spieler gefunden.'; return; }
+        done(ps, { source: 'pdf-liste' });
+        return;
+      }
+      const klasse = reportClass(report);
+      const guess = guessOwnKey(report, names);
+      const pick = (t) => { clear(choose); done(t.players, { source: 'bericht', klasse, teamName: t.name }); };
+      if (guess) { pick(teams.find((t) => t.key === guess) || teams[0]); return; }
+      status.textContent = 'Welche Mannschaft seid ihr?';
+      choose.append(h('div', { class: 'row' }, ...teams.map((t) => h('button', { class: 'btn', type: 'button', onClick: () => pick(t) }, `${t.name} (${t.players.length} Spieler)`))));
+    } catch (err) {
+      console.error(err);
+      status.textContent = `PDF konnte nicht gelesen werden: ${err.message}`;
+    }
+  });
+
+  // ---- Foto / Screenshot (Texterkennung) ----
+  img.addEventListener('change', async () => {
+    const files = [...img.files]; img.value = '';
+    if (!files.length) return;
+    clear(choose);
+    let worker = null;
+    try {
+      status.textContent = 'Lade Texterkennung (einmalig ~10 MB) …';
+      const T = await loadLib('tesseract');
+      worker = await T.createWorker('deu');
+      let text = '';
+      for (let i = 0; i < files.length; i++) {
+        status.textContent = `Lese Bild ${i + 1}/${files.length} …`;
+        const r = await worker.recognize(await prepImage(files[i]));
+        text += `\n${r.data.text}`;
+      }
+      const ps = parseRosterSmart(text);
+      if (!ps.length) { status.textContent = 'Auf dem Bild wurden keine Namen erkannt. Tipp: Liste gerade und formatfüllend fotografieren oder einen Screenshot nehmen.'; return; }
+      done(ps, { source: 'foto', text });
+    } catch (err) {
+      console.error(err);
+      status.textContent = `Texterkennung nicht möglich: ${err.message}`;
+    } finally { try { await worker?.terminate(); } catch { /* egal */ } }
+  });
+
+  const btn = (icon, label, sub, onClick) => h('button', { class: 'import-btn', type: 'button', onClick },
+    h('span', { class: 'import-ico', 'aria-hidden': 'true' }, icon), h('span', {}, h('b', {}, label), compact ? null : h('span', { class: 'small muted', style: { display: 'block' } }, sub)));
+  return h('div', { class: 'stack kader-import' },
+    h('div', { class: 'import-row' },
+      btn('📄', 'Aus Spielbericht', 'TeamSL-PDF – beide Teams werden gelesen', () => pdf.click()),
+      btn('📷', 'Foto / Screenshot', 'Kaderliste, Verbandsseite, Bogen', () => img.click()),
+      btn('📋', 'Liste einfügen', 'z. B. von basketball-bund.net kopiert', () => { pasteBox.style.display = ''; ta.focus(); })),
+    pdf, img, pasteBox, choose, status);
+}
+
+/** PDF-Wörter → Textzeilen (gleiche Höhe = gleiche Zeile, große Lücke = Tab). */
+function pdfLines(words) {
+  const rows = [];
+  for (const w of words.slice().sort((a, b) => a.y - b.y || a.x0 - b.x0)) {
+    const r = rows.find((x) => Math.abs(x.y - w.y) <= Math.max(2, w.h * 0.5));
+    if (r) r.w.push(w); else rows.push({ y: w.y, w: [w] });
+  }
+  return rows.map((r) => {
+    const ws = r.w.sort((a, b) => a.x0 - b.x0);
+    return ws.map((w, i) => (i && w.x0 - ws[i - 1].x1 > 12 ? '\t' : i ? ' ' : '') + w.t).join('');
+  });
+}
+
+/** Bild für die Texterkennung: auf max. 2000 px verkleinern, Graustufen, etwas Kontrast. */
+async function prepImage(file) {
+  const bmp = await createImageBitmap(file);
+  const s = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  const x = c.getContext('2d');
+  x.filter = 'grayscale(1) contrast(1.3)';
+  x.drawImage(bmp, 0, 0, c.width, c.height);
+  return c;
+}

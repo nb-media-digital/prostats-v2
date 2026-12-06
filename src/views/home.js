@@ -4,7 +4,6 @@ import { h, toast } from '../ui/dom.js';
 import { shell } from './topbar.js';
 import { gameCard, emptyState, pct } from './games.js';
 
-const INTRO_KEY = 'ps2:intro-done';
 
 export async function renderHome(root, session) {
   const page = shell(root, session, 'start');
@@ -15,19 +14,14 @@ export async function renderHome(root, session) {
   const players = new Set(einzel.map((g) => (g.heim || 'Ich').trim().toLowerCase()));
   const shots = einzel.reduce((a, g) => ({ m: a.m + (g.progress?.shots?.made || 0), a: a.a + (g.progress?.shots?.att || 0) }), { m: 0, a: 0 });
 
-  // ---------- Einführung (nur beim ersten Besuch, später über „Hilfe“) ----------
-  let introDone = false;
-  try { introDone = localStorage.getItem(INTRO_KEY) === '1'; } catch { /* egal */ }
-  const intro = h('section', { class: 'card intro' },
-    h('h2', {}, 'Willkommen bei ProStats 👋'),
-    h('p', { class: 'muted' }, 'Basketball-Statistik aus deinen Videos – ohne Stat-Crew, ohne Kosten. So funktioniert’s:'),
-    h('ol', { class: 'intro-steps' },
-      h('li', {}, h('b', {}, 'Bereich wählen: '), 'Team für Spiele deiner Mannschaft, Einzelspieler für dein eigenes Training.'),
-      h('li', {}, h('b', {}, 'Filmen oder Video wählen: '), 'Handy aufs Stativ oder ein fertiges Video. Videos bleiben immer auf deinem Gerät.'),
-      h('li', {}, h('b', {}, 'Auswerten: '), 'Statistik, Körbe mit Videozeit, Highlights, Wurfquote. Gespeichert wird alles in deinem Konto, sortiert nach Mannschaft bzw. Spieler.')),
-    h('div', { class: 'row' },
-      h('button', { class: 'btn primary', onClick: () => { try { localStorage.setItem(INTRO_KEY, '1'); } catch { /* egal */ } intro.remove(); } }, 'Verstanden'),
-      h('a', { class: 'btn ghost', href: '#/hilfe' }, 'Mehr in der Hilfe')));
+  // ---------- Einrichtung: beim allerersten Start direkt ins Onboarding, sonst ein Hinweis ----------
+  const profile = await store.profile.get();
+  if (!profile?.done && !games.length && !teamsList.length) { location.hash = '#/willkommen'; return {}; }
+  const rolle = profile?.rolle || 'team';
+  const setupCard = profile?.done ? null : h('section', { class: 'card intro' },
+    h('h2', {}, 'In 2 Minuten eingerichtet'),
+    h('p', { class: 'muted' }, 'Sag, ob du Team oder Einzelspieler bist, leg Verein, Heimhalle und Mannschaft an – den Kader erstellt die App aus Spielbericht, Foto oder Liste.'),
+    h('div', { class: 'row' }, h('a', { class: 'btn primary', href: '#/willkommen' }, 'Einrichtung starten'), h('a', { class: 'btn ghost', href: '#/hilfe' }, 'Hilfe')));
 
   // ---------- Zwei Bereiche ----------
   const areaCard = (href, icon, title, text, stats, actions) => h('section', { class: 'card area-card' },
@@ -41,7 +35,7 @@ export async function renderHome(root, session) {
   const areas = h('div', { class: 'areas' },
     areaCard('#/team', '👥', 'Team', 'Spiele deiner Mannschaft: live filmen und mitzählen, Video eintragen oder automatisch über die Anzeigetafel auswerten.',
       [[String(team.length), team.length === 1 ? 'Spiel' : 'Spiele'], [String(teamsList.length), teamsList.length === 1 ? 'Mannschaft' : 'Mannschaften']],
-      [h('a', { class: 'btn primary sm', href: '#/team?neu=kamera' }, '🎥 Spiel filmen'), h('a', { class: 'btn sm', href: '#/team' }, 'Alle Spiele'), h('a', { class: 'btn sm ghost', href: '#/teams' }, 'Kader')]),
+      [h('a', { class: 'btn primary sm', href: '#/team?neu=auto' }, '🤖 Video mit KI analysieren'), h('a', { class: 'btn sm', href: '#/team?neu=kamera' }, '🎥 Spiel filmen'), h('a', { class: 'btn sm', href: '#/team' }, 'Alle Spiele'), h('a', { class: 'btn sm ghost', href: '#/verein?tab=teams' }, 'Verein & Kader')]),
     areaCard('#/einzel', '👤', 'Einzelspieler', 'Dein eigenes Training: Wurftraining mit KI, Quote, Wurfform und deine Entwicklung im Spielerprofil.',
       [[String(einzel.length), einzel.length === 1 ? 'Training' : 'Trainings'], [String(players.size), players.size === 1 ? 'Spieler' : 'Spieler'], [shots.a ? `${pct(shots.m, shots.a)} %` : '–', 'Quote gesamt']],
       [h('a', { class: 'btn primary sm', href: '#/einzel?neu=wurf' }, '🏀 Wurftraining'), h('a', { class: 'btn sm', href: '#/einzel' }, 'Spieler & Trainings')]));
@@ -50,7 +44,8 @@ export async function renderHome(root, session) {
   const recent = games.slice().sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')).slice(0, 4);
   const recentHost = h('div', { class: 'games' }, ...recent.map((g) => gameCard(g, { compact: true })));
 
-  page.append(introDone ? null : intro, h('h1', { class: 'home-h' }, 'Was willst du machen?'), areas);
+  if (rolle === 'einzel') areas.prepend(areas.lastElementChild);   // Einzelspieler: eigenes Training zuerst
+  page.append(setupCard, h('h1', { class: 'home-h' }, profile?.spieler && rolle === 'einzel' ? `Hallo ${profile.spieler} – was trainierst du heute?` : 'Was willst du machen?'), areas);
   if (recent.length) page.append(h('h2', {}, 'Zuletzt bearbeitet'), recentHost);
   else page.append(emptyState('🏀', 'Noch nichts gespeichert', 'Wähle oben Team oder Einzelspieler. Alles, was du anlegst, findest du danach hier und im jeweiligen Bereich.'));
   page.append(h('section', { class: 'card storage-note' },

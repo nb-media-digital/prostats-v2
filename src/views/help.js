@@ -13,7 +13,7 @@ export function renderHelp(root, session) {
       h('dl', {}, h('dt', {}, 'Du brauchst'), h('dd', {}, m.need), h('dt', {}, 'Ergebnis'), h('dd', {}, m.result), h('dt', {}, 'Geeignet für'), h('dd', {}, m.tag)));
   };
   const details = (title, ...body) => h('details', { class: 'card faq' }, h('summary', {}, title), h('div', { class: 'faq-body' }, ...body));
-  const resetIntro = h('button', { class: 'btn sm ghost', onClick: () => { try { localStorage.removeItem('ps2:intro-done'); } catch { /* egal */ } location.hash = '#/'; } }, 'Einführung auf der Startseite wieder zeigen');
+  const resetIntro = h('a', { class: 'btn sm ghost', href: '#/willkommen' }, 'Einrichtung erneut starten');
 
   page.append(
     h('div', { class: 'area-head' }, h('div', { class: 'area-ico' }, '❓'), h('div', {}, h('h1', { class: 'home-h' }, 'Hilfe'), h('p', { class: 'muted' }, 'Alles Wichtige auf einen Blick.'))),
@@ -23,11 +23,12 @@ export function renderHelp(root, session) {
       h('p', {}, 'ProStats macht aus deinen Basketball-Videos Statistiken. Du filmst mit dem Handy oder nimmst ein fertiges Video – die App hilft beim Zählen, liest die Anzeigetafel oder erkennt deine Würfe. ', h('b', {}, 'Die App schlägt vor, du bestätigst.')),
       h('div', { class: 'help-areas' },
         h('a', { class: 'help-area', href: '#/team' }, h('b', {}, '👥 Team'), h('span', { class: 'small muted' }, 'Spiele deiner Mannschaft: filmen, eintragen oder automatisch auswerten. Gespeichert nach Mannschaft.')),
-        h('a', { class: 'help-area', href: '#/einzel' }, h('b', {}, '👤 Einzelspieler'), h('span', { class: 'small muted' }, 'Eigenes Training: Wurftraining mit KI. Gespeichert beim Spieler, mit Profil und Entwicklung.')))),
+        h('a', { class: 'help-area', href: '#/einzel' }, h('b', {}, '👤 Einzelspieler'), h('span', { class: 'small muted' }, 'Eigenes Training: Wurftraining mit KI. Gespeichert beim Spieler, mit Profil und Entwicklung.')),
+        h('a', { class: 'help-area', href: '#/verein' }, h('b', {}, '🛡️ Verein'), h('span', { class: 'small muted' }, 'Voreinstellungen: Verein, Mannschaften mit Jahrgang und Kader (feste Nummern), Hallen mit Anzeigetafel und Spielfeld, Gegner.')))),
 
     h('h2', {}, '👥 Team – drei Wege'),
     h('div', { class: 'help-ways' }, way('kamera'), way('video'), way('auto')),
-    h('p', { class: 'hint' }, 'Unter „Team → Mannschaften“ legst du Mannschaften mit Kader (Nummer + Name) an. Dann kannst du beim Zählen nach jedem Korb den Spieler antippen und bekommst Statistik je Spieler.'),
+    h('p', { class: 'hint' }, 'Unter „Verein“ legst du einmal Verein, Mannschaften (Jahrgang, Liga) mit Kader, Hallen und Gegner an. Beim neuen Spiel wählst du nur noch Mannschaft, Gegner und Halle: Kader, Farben und die Anzeigetafel der Halle sind schon da. Im Spielbericht werden die Nummern deinen Spielern zugeordnet (Kader-Abgleich).'),
 
     h('h2', {}, '👤 Einzelspieler'),
     h('div', { class: 'help-ways' }, way('wurf'),
@@ -40,7 +41,7 @@ export function renderHelp(root, session) {
         h('thead', {}, h('tr', {}, h('th', {}, 'Was'), h('th', {}, 'Wo'), h('th', {}, 'Hinweis'))),
         h('tbody', {},
           h('tr', {}, h('td', {}, 'Spiele, Trainings, Statistik'), h('td', {}, '☁️ dein Konto'), h('td', {}, 'Auf jedem Gerät nach dem Anmelden da. Nur du siehst sie.')),
-          h('tr', {}, h('td', {}, 'Mannschaften & Kader'), h('td', {}, '☁️ dein Konto'), h('td', {}, 'Team → Mannschaften.')),
+          h('tr', {}, h('td', {}, 'Verein, Mannschaften, Hallen, Gegner'), h('td', {}, '☁️ dein Konto'), h('td', {}, 'Verein: Mannschaften, Hallen (mit Tafel), Gegner.')),
           h('tr', {}, h('td', {}, 'Videos'), h('td', {}, '📱 nur dein Gerät'), h('td', {}, 'Werden nie hochgeladen. Beim nächsten Öffnen das Video einfach wieder wählen.')),
           h('tr', {}, h('td', {}, 'Aufnahmen (gefilmt in der App)'), h('td', {}, '📱 nur dein Gerät'), h('td', {}, 'Nach dem Filmen „In Fotos sichern“ – sonst sind sie beim Schließen weg.')),
           h('tr', {}, h('td', {}, 'Exporte (CSV, JSON)'), h('td', {}, '📥 Download'), h('td', {}, 'Für Excel oder andere Apps.')))),

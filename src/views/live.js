@@ -431,7 +431,7 @@ export async function renderLive(root, id, mode = 'kamera') {
         list,
         h('div', { class: 'row roster-add' }, nr, name, h('button', { class: 'chip-btn', onClick: add }, '+')))];
     };
-    function refresh() { clear(wrap).append(...block('home'), ...block('away'), h('a', { class: 'set-row', href: '#/teams' }, 'Mannschaften verwalten', h('span', { class: 'spacer' }), '›')); }
+    function refresh() { clear(wrap).append(...block('home'), ...block('away'), h('a', { class: 'set-row', href: '#/verein?tab=teams' }, 'Mannschaften verwalten', h('span', { class: 'spacer' }), '›')); }
     refresh();
     return wrap;
   }

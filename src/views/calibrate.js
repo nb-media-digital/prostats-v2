@@ -1,6 +1,7 @@
 // Schritt 1: Boxen um die Ziffern der Anzeigetafel ziehen. Den Rest stellt die Erkennung selbst ein:
 // Anzahl Ziffern, Helligkeit, Neigung, Strichstaerke. Mit "20-Stellen-Check" und "Merken" lernt sie dazu.
 import * as store from '../store.js';
+import { boardOf, withBoard } from '../core/club.js';
 import { h, clear, toast, fmtTime } from '../ui/dom.js';
 import { recognize, addSamples, VARIANTS } from '../core/digits.js';
 import { FIELD_DEFS, readField, shownValue, grab, optsFor, seekTo, readImage, layoutFrom } from './frame.js';
@@ -368,13 +369,40 @@ export function calibratePanel(ctx) {
     let presets = [];
     try { presets = await store.db.listPresets(); } catch { /* ohne Vorlagen weiter */ }
     presets.forEach((p) => sel.append(h('option', { value: p.id }, p.name)));
+    // Halle aus „Verein“: Tafel dort speichern und von dort laden
+    let halls = [];
+    try { halls = await store.halls.list(); } catch { /* ohne */ }
+    const hallId = calib().setup?.hallId || null;
+    const hall = halls.find((x) => x.id === hallId) || null;
+    const hallBox = h('div', { class: 'card stack', style: { background: 'var(--panel2)' } });
+    const hasFields = () => !!(calib().fields?.home && calib().fields?.away);
+    const saveToHall = async (x) => {
+      if (!hasFields()) return toast('Erst Heim- und Gast-Box setzen.', 'err');
+      try { await store.halls.save({ ...x, board: boardOf(calib()) }); toast(`Anzeigetafel in „${x.name}“ gespeichert – beim nächsten Spiel dort ist sie schon eingerichtet.`, 'ok'); renderPresets(); } catch (err) { toast(err.message, 'err'); }
+    };
+    if (hall) {
+      const nf = Object.keys(hall.board?.fields || {}).length;
+      hallBox.append(h('h3', {}, `Halle: ${hall.name}`),
+        h('p', { class: 'hint', style: { margin: 0 } }, nf ? `In der Halle gespeichert: ${nf} Felder.` : 'Für diese Halle ist noch keine Tafel gespeichert.'),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn primary', onClick: () => saveToHall(hall) }, nf ? 'Halle mit dieser Tafel aktualisieren' : 'In Halle speichern'),
+          nf ? h('button', { class: 'btn', onClick: () => { ctx.save({ calibration: withBoard(calib(), hall.board) }); ctx.redraw(); ctx.refreshTabs(); render(); toast(`Tafel aus „${hall.name}“ geladen.`, 'ok'); } }, 'Aus Halle laden') : null));
+    } else if (halls.length) {
+      const hs = h('select', { 'aria-label': 'Halle' }, ...halls.map((x) => h('option', { value: x.id }, x.name)));
+      hallBox.append(h('h3', {}, 'In einer Halle speichern'),
+        h('p', { class: 'hint', style: { margin: 0 } }, 'Dieses Spiel ist keiner Halle zugeordnet. Speichere die Tafel in einer deiner Hallen aus „Verein“.'),
+        h('div', { class: 'row' }, hs, h('button', { class: 'btn', onClick: () => { const x = halls.find((y) => y.id === hs.value); if (x) saveToHall(x); } }, 'In Halle speichern')));
+    } else {
+      hallBox.append(h('p', { class: 'hint', style: { margin: 0 } }, 'Tipp: Lege unter „Verein“ deine Hallen an – dann ist die Tafel beim nächsten Spiel dort automatisch eingerichtet.'), h('a', { class: 'btn sm', href: '#/verein?tab=halls' }, 'Hallen anlegen'));
+    }
     presetsEl.append(
-      h('h3', {}, 'Hallen-Vorlage'),
+      hallBox,
+      h('h3', {}, 'Tafel-Vorlage (ohne Halle)'),
       h('p', { class: 'hint' }, 'Steht das Stativ immer gleich, richtest du die Boxen nur einmal ein. Die Vorlage nimmt auch alles mit, was die Erkennung über diese Tafel gelernt hat.'),
       h('div', { class: 'row' }, sel, h('button', { class: 'btn', onClick: () => {
         const p = presets.find((x) => x.id === sel.value);
         if (!p) return;
-        ctx.save({ calibration: structuredClone(p.calibration) }); ctx.redraw(); ctx.refreshTabs(); render();
+        ctx.save({ calibration: withBoard(calib(), p.calibration) }); ctx.redraw(); ctx.refreshTabs(); render();
         toast(`Vorlage „${p.name}“ geladen.`, 'ok');
       } }, 'Laden')),
       h('div', { class: 'row' }, name, h('button', { class: 'btn', onClick: async () => {

@@ -6,6 +6,7 @@ export const NAV = [
   { key: 'start', href: '#/', icon: '🏠', label: 'Start' },
   { key: 'team', href: '#/team', icon: '👥', label: 'Team' },
   { key: 'einzel', href: '#/einzel', icon: '👤', label: 'Einzelspieler' },
+  { key: 'verein', href: '#/verein', icon: '🛡️', label: 'Verein' },
   { key: 'hilfe', href: '#/hilfe', icon: '❓', label: 'Hilfe' },
 ];
 

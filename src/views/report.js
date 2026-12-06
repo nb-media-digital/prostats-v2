@@ -10,6 +10,8 @@ import { sceneTime, clipOf } from '../core/scenes.js';
 import { LiveGame } from '../core/livestate.js';
 import { pdfWords } from '../core/pdf-words.js';
 import { parseReport } from '../core/report-parse.js';
+import * as store from '../store.js';
+import { ourReportKey, reportPlayers, rosterSync, mergeRoster, initials, absorbPending, strictSameName } from '../core/club.js';
 
 export function reportPanel(ctx) {
   const { game } = ctx;
@@ -132,9 +134,76 @@ export function reportPanel(ctx) {
       h('label', { class: 'row', style: { gap: '8px' } },
         h('input', { type: 'checkbox', checked: swap, onChange: (e) => { ctx.save({ report_swap: e.target.checked }); render(); } }),
         r.quelle === 'play-by-play' ? `Im Play-by-Play steht der Gast links (linke Zahl im Stand = ${game.gast || 'Gast'})` : `Im Bericht ist Team A der Gast (${game.heim} = ${swap ? nameB : nameA})`),
+      syncCard(r, swap),
       ...(r.actions ? boxTables(r, swap) : [teamTable(r.teams.A, `${nameA} (A)`), teamTable(r.teams.B, `${nameB} (B)`)]),
       r.actions ? highlightsCard(r, swap) : null,
       r.actions ? actionsTable(r, nameA, nameB, swap) : null].filter(Boolean));   // DOM-append schreibt sonst "null"
+  }
+
+  // ---------- Kader-Abgleich mit „Verein“ (über die Trikotnummer) ----------
+  function syncCard(r, swap) {
+    const host = h('div', { class: 'card stack', style: { background: 'var(--panel2)' } }, h('h3', {}, 'Kader-Abgleich'), h('p', { class: 'muted small' }, 'Lade Verein …'));
+    fill(host, r, swap).catch((err) => { clear(host).append(h('h3', {}, 'Kader-Abgleich'), h('p', { class: 'muted small' }, `Nicht möglich: ${err.message}`)); });
+    return host;
+  }
+
+  async function fill(host, r, swap) {
+    const V = await store.loadVerein();
+    const setup = game.calibration?.setup || {};
+    clear(host).append(h('h3', {}, 'Kader-Abgleich'));
+    const team = V.teams.find((t) => t.id === setup.teamId);
+    if (!team) {
+      // Altes Spiel oder ohne Verein angelegt: hier zuordnen
+      if (!V.teams.length) { host.append(h('p', { class: 'hint', style: { margin: 0 } }, 'Lege unter „Verein“ deine Mannschaft mit Kader an – dann werden die Nummern aus dem Bericht automatisch deinen Spielern zugeordnet.'), h('a', { class: 'btn sm', href: '#/verein?tab=teams' }, 'Verein öffnen')); return; }
+      const guess = V.teams.find((t) => t.name === game.heim) ? 'home' : V.teams.find((t) => t.name === game.gast) ? 'away' : 'home';
+      const ts = h('select', { 'aria-label': 'Unsere Mannschaft' }, ...V.teams.map((t) => h('option', { value: t.id, selected: t.name === game.heim || t.name === game.gast }, t.name)));
+      const ss = h('select', { 'aria-label': 'Wir sind' }, h('option', { value: 'home', selected: guess === 'home' }, `Heim (${game.heim})`), h('option', { value: 'away', selected: guess === 'away' }, `Gast (${game.gast})`));
+      host.append(h('p', { class: 'hint', style: { margin: 0 } }, 'Dieses Spiel ist noch keiner Mannschaft aus „Verein“ zugeordnet.'),
+        h('div', { class: 'row' }, ts, ss, h('button', { class: 'btn', onClick: () => {
+          ctx.save({ calibration: { ...(game.calibration || {}), setup: { ...setup, teamId: ts.value, side: ss.value } } });
+          render();
+        } }, 'Zuordnen')));
+      return;
+    }
+    const side = setup.side || 'home';
+    const ourKey = ourReportKey(side, swap), theirKey = ourKey === 'A' ? 'B' : 'A';
+    const ours = reportPlayers(r.teams?.[ourKey]), theirs = reportPlayers(r.teams?.[theirKey]);
+    const rows = rosterSync(team.players, ours);
+    // Spieler ohne Nummer aus der Verbandsliste, die hier mit Nummer auftauchen
+    for (const x of rows) if (x.status === 'neu' && (team.ohneNr || []).some((q) => strictSameName(q.name, x.bericht))) x.status = 'nummer';
+    const cnt = (st) => rows.filter((x) => x.status === st).length;
+    const LABEL = { gleich: '✓ passt', anders: 'anderer Name – nur dieses Spiel', neu: 'neu im Kader', nummer: 'aus der Liste – bekommt die Nummer', fehlt: 'nicht gespielt' };
+    host.append(
+      h('p', { class: 'small', style: { margin: 0 } }, `${team.name}: ${cnt('gleich')} passen · ${cnt('neu')} neu · ${cnt('anders')} anderer Name · ${cnt('fehlt')} nicht dabei`),
+      h('div', { class: 'table-wrap', style: { maxHeight: '260px' } }, h('table', { class: 'sync-tbl' },
+        h('thead', {}, h('tr', {}, ...['Nr', 'Kader', 'Bericht', ''].map((x) => h('th', {}, x)))),
+        h('tbody', {}, ...rows.map((x) => h('tr', { style: { cursor: 'default' } },
+          h('td', { class: 'num' }, x.nr), h('td', {}, x.kader ?? '–'), h('td', {}, x.bericht ?? '–'), h('td', { class: `st ${x.status}` }, LABEL[x.status])))))),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn primary', onClick: async () => {
+          try {
+            const ab = absorbPending(mergeRoster(team.players, ours, game.id), team.ohneNr || []);
+            await store.teams.save({ ...team, players: ab.roster, ohneNr: ab.pending });
+            const got = (team.ohneNr || []).length - ab.pending.length;
+            toast(`Kader ${team.name} aktualisiert: neue Nummern dazu${got ? `, ${got} Spieler ohne Nummer haben jetzt ihre Nummer` : ''}, Spiel bei allen Spielern gezählt.`, 'ok'); render();
+          } catch (err) { toast(err.message, 'err'); }
+        } }, cnt('neu') + cnt('nummer') ? `Kader aktualisieren (+${cnt('neu') + cnt('nummer')})` : 'Spiel im Kader zählen'),
+        h('a', { class: 'btn ghost', href: '#/verein?tab=teams' }, 'Kader bearbeiten')));
+    // Gegner
+    const oppName = side === 'home' ? game.gast : game.heim;
+    const opp = V.opps.find((o) => o.id === setup.oppId) || V.opps.find((o) => o.name.toLowerCase() === (oppName || '').toLowerCase());
+    if (!theirs.length) return;
+    const saveOpp = async (o) => {
+      try {
+        const saved = await store.opponents.save({ ...(o || { name: oppName, short: initials(oppName) }), mode: 'kader', players: mergeRoster(o?.players || [], theirs, game.id) });
+        if (!setup.oppId) ctx.save({ calibration: { ...(game.calibration || {}), setup: { ...(game.calibration?.setup || {}), oppId: saved.id } } });
+        toast(`Kader von ${saved.name} gemerkt (${saved.players.length} Spieler).`, 'ok'); render();
+      } catch (err) { toast(err.message, 'err'); }
+    };
+    host.append(h('hr', { style: { border: 0, borderTop: '1px solid var(--line)', margin: 0, width: '100%' } }),
+      h('p', { class: 'small', style: { margin: 0 } }, `Gegner ${oppName}: ${theirs.length} Spieler im Bericht${opp ? (opp.mode === 'kader' ? ` · ${(opp.players || []).length} gemerkt` : ' · Kader wird bisher nicht gemerkt') : ' · nicht im Verein gespeichert'}`),
+      h('div', { class: 'row' }, h('button', { class: 'btn', onClick: () => saveOpp(opp) },
+        opp?.mode === 'kader' ? 'Gegner-Kader aktualisieren' : opp ? 'Ab jetzt Kader merken' : 'Gegner speichern & Kader merken')));
   }
 
   // ---------- Boxscore (aus dem Play-by-Play) ----------
