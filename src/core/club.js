@@ -232,7 +232,8 @@ export function parseRosterLine(line, roles = null) {
   // Zellen (Tabelle aus der Webseite/Excel: Tab, ";" oder "|")
   const rawCells = s.split(/\t|;|\|/).map((c) => c.trim());
   // Kopfzeile bekannt (z. B. "Nachname | Vorname"): Spalten danach zuordnen
-  if (roles && (roles.includes('nach') || roles.includes('vor'))) {
+  // (eine einzelne Zelle, die mit der Trikotnummer beginnt – "7 Tom Beispiel" – ist frei geschrieben: ohne Spalten lesen)
+  if (roles && (roles.includes('nach') || roles.includes('vor')) && !(rawCells.filter(Boolean).length === 1 && /^#?\d{1,2}[\s.:-]/.test(rawCells.filter(Boolean)[0]))) {
     const byRole = (r) => { const i = roles.indexOf(r); return i >= 0 ? (rawCells[i] || '').trim() : ''; };
     const clean = (x) => x.replace(/(^|\s)#?\d{1,3}(?=\s|$)/g, ' ').replace(/[^A-Za-zÄÖÜäöüßÀ-ÿ' .-]/g, ' ').replace(/\s+/g, ' ').trim();
     let nach = clean(byRole('nach')), vor = clean(byRole('vor'));
@@ -348,8 +349,10 @@ export function absorbPending(roster, pending) {
  * ein Wort beginnt (so bleiben Doppelnamen wie "Maroto Rodeiro" in ihrer Spalte).
  */
 export function ocrToLines(words) {
-  const W = (words || []).filter((w) => w?.bbox && (w.text || '').trim() && (w.confidence ?? 100) > 25)
-    .map((w) => ({ t: w.text.trim(), x0: w.bbox.x0, x1: w.bbox.x1, yc: (w.bbox.y0 + w.bbox.y1) / 2, h: w.bbox.y1 - w.bbox.y0 }));
+  // Reste von Tabellenlinien ("|", "/", "—", "[") sind keine Wörter: weg damit, auch am Wortrand
+  const tidy = (t) => (t || '').trim().replace(/^[|/\\[\]_—–=~]+|[|/\\[\]_—–=~]+$/g, '');
+  const W = (words || []).filter((w) => w?.bbox && /[A-Za-zÀ-ÿ0-9]/.test(tidy(w.text)) && (w.confidence ?? 100) > 25)
+    .map((w) => ({ t: tidy(w.text), x0: w.bbox.x0, x1: w.bbox.x1, yc: (w.bbox.y0 + w.bbox.y1) / 2, h: w.bbox.y1 - w.bbox.y0 }));
   if (!W.length) return [];
   const hs = W.map((w) => w.h).sort((a, b) => a - b), H = hs[hs.length >> 1] || 10;
   const rows = [];

@@ -92,14 +92,9 @@ const dist = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += (a[i
  */
 export class Stitcher {
   constructor() { this.list = []; this.prev = 0; this.bad = 0; }
-  add(items) {
-    const L = this.list, neu = [];
-    if (!items.length) return neu;
-    if (!L.length) {
-      items.forEach((it) => { L.push({ kind: it.kind, fp: it.fp, team: it.team, seen: 1 }); neu.push({ index: L.length - 1, item: it }); });
-      this.prev = 0;
-      return neu;
-    }
+  /** Beste Lage der Karten in der bisherigen Liste ({ s: Abstand, o: Versatz }) oder null (keine Ueberlappung). */
+  _best(items) {
+    const L = this.list;
     let best = null;
     for (let o = -6; o <= 14; o++) {
       let sum = 0, n = 0;
@@ -109,6 +104,26 @@ export class Stitcher {
       });
       if (n >= Math.min(2, items.length) && (!best || sum / n < best.s)) best = { s: sum / n, o };
     }
+    return best;
+  }
+  /** Vorab pruefen, ohne etwas zu aendern: passt das Bild an die Liste (ok) und wie viele Karten waeren neu?
+   *  Wenig Ueberlappung = es wurde schnell gescrollt -> der Leser nimmt dann ein frueheres Bild. */
+  probe(items) {
+    if (!this.list.length || !items.length) return { ok: true, neu: this.list.length ? 0 : items.length, overlap: 0 };
+    const b = this._best(items);
+    if (!b) return { ok: false, neu: items.length, overlap: 0 };
+    const neu = Math.max(0, this.prev + b.o + items.length - this.list.length);
+    return { ok: b.s <= 0.6, neu, overlap: items.length - neu };
+  }
+  add(items) {
+    const L = this.list, neu = [];
+    if (!items.length) return neu;
+    if (!L.length) {
+      items.forEach((it) => { L.push({ kind: it.kind, fp: it.fp, team: it.team, seen: 1 }); neu.push({ index: L.length - 1, item: it }); });
+      this.prev = 0;
+      return neu;
+    }
+    let best = this._best(items);
     if (!best) best = { s: 9, o: L.length - this.prev };    // keine Ueberlappung: hinten anhaengen
     if (best.s > 0.6) this.bad++;
     const start = this.prev + best.o;
