@@ -10,8 +10,9 @@ import { renderOnboarding } from './views/onboarding.js';
 import { renderScout } from './views/scout.js';
 import { renderRemote } from './views/remote.js';
 import { renderShots } from './views/shots.js';
-import { renderHome } from './views/home.js';
-import { renderEinzel, renderPlayer } from './views/einzel.js';
+import { renderDashboard } from './views/dash.js';
+import { renderPlayers, renderPlayerPage } from './views/players.js';
+import { renderWuerfe, renderFuenfer, renderVideo, renderExport } from './views/sections.js';
 import { renderHelp } from './views/help.js';
 
 const app = document.getElementById('app');
@@ -49,10 +50,16 @@ async function route() {
       else if (location.hash.startsWith('#/willkommen')) view = await renderOnboarding(host, session);
       else if (m) view = await renderGame(host, m[1], session);
       else if (/^#\/team\b/.test(location.hash)) view = await renderTeamArea(host, session);
-      else if (/^#\/einzel\b/.test(location.hash)) view = await renderEinzel(host, session);
-      else if (location.hash.startsWith('#/spieler/')) view = await renderPlayer(host, session, location.hash.slice('#/spieler/'.length).split('?')[0]);
+      else if (/^#\/einzel\b/.test(location.hash)) { history.replaceState(null, '', `#/wuerfe${location.hash.slice('#/einzel'.length)}`); view = await renderWuerfe(host, session); }   // alte Adresse
+      else if (/^#\/wuerfe\b/.test(location.hash)) view = await renderWuerfe(host, session);
+      else if (/^#\/fuenfer\b/.test(location.hash)) view = await renderFuenfer(host, session);
+      else if (/^#\/video\b/.test(location.hash)) view = await renderVideo(host, session);
+      else if (/^#\/export\b/.test(location.hash)) view = await renderExport(host, session);
+      else if (location.hash.startsWith('#/spieler/')) view = await renderPlayerPage(host, session, location.hash.slice('#/spieler/'.length).split('?')[0]);
+      else if (/^#\/spieler\b/.test(location.hash)) view = await renderPlayers(host, session);
       else if (location.hash.startsWith('#/hilfe')) view = await renderHelp(host, session);
-      else view = await renderHome(host, session);
+      else if (location.hash.startsWith('#/uebersicht/')) view = await renderDashboard(host, session, location.hash.slice('#/uebersicht/'.length).split('?')[0]);
+      else view = await renderDashboard(host, session);
     }
     if (my !== seq) { view?.destroy?.(); host.remove(); return; }
     current = view;
