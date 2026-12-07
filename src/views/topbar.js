@@ -1,5 +1,8 @@
-// Seitenrahmen wie im Design-Template: Kopfzeile (Logo, Suche, Mannschaft, Saison, Hinweise, Nutzer),
-// links eine Icon-Leiste (PC/Tablet), am Handy unten eine Leiste mit „Mehr“.
+// Seitenrahmen wie im Design-Template, in zwei getrennten Bereichen:
+//   Team         – Spiele der Mannschaft (Übersicht, Spiele, Spieler, Würfe, Fünfer, Verein)
+//   Einzelspieler – eigenes Wurftraining (Training, Entwicklung)
+// Oben: Logo, Umschalter Team | Einzelspieler, Suche, Mannschaft (nur Team), Hinweise (nur wenn es welche gibt), Nutzer.
+// Links eine Icon-Leiste (PC/Tablet) mit den Punkten des aktiven Bereichs, am Handy unten.
 import * as store from '../store.js';
 import { h, clear, fmtDate } from '../ui/dom.js';
 import { initials } from '../core/club.js';
@@ -15,25 +18,34 @@ const I = {
   verein: '<path d="M12 3l7.5 3v5.5c0 4.5-3.2 8.2-7.5 9.5-4.3-1.3-7.5-5-7.5-9.5V6z"/><path d="M9 12l2 2 4-4"/>',
   hilfe: '<circle cx="12" cy="12" r="8.5"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/>',
   mehr: '<circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/>',
+  training: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 2.6 14.6 0 17M12 3.5c-2.6 2.4-2.6 14.6 0 17"/>',
+  entwicklung: '<path d="M4 19.5h16"/><path d="M6 16l4-5 3 3 5-7"/>',
   suche: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
   glocke: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
   pfeil: '<path d="M6 9l6 6 6-6"/>',
 };
 export const icon = (k, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[k] || ''}</svg>`;
 
-export const NAV = [
+// Navigation je Bereich. small: in der Leiste unten klein (weniger wichtig)
+export const NAV_TEAM = [
   { key: 'uebersicht', href: '#/', label: 'Übersicht' },
   { key: 'spiele', href: '#/team', label: 'Spiele' },
   { key: 'spieler', href: '#/spieler', label: 'Spieler' },
   { key: 'wuerfe', href: '#/wuerfe', label: 'Würfe' },
   { key: 'fuenfer', href: '#/fuenfer', label: 'Fünfer' },
-  { key: 'video', href: '#/video', label: 'Video' },
-  { key: 'export', href: '#/export', label: 'Export' },
   { key: 'verein', href: '#/verein', label: 'Verein' },
+  { key: 'export', href: '#/export', label: 'Export', small: true },
 ];
-const MOBILE = ['uebersicht', 'spiele', 'spieler', 'wuerfe'];
+export const NAV_EINZEL = [
+  { key: 'training', href: '#/einzel', label: 'Training' },
+  { key: 'entwicklung', href: '#/einzel/ich', label: 'Entwicklung' },
+];
+export const NAV = NAV_TEAM;
+const MOBILE_TEAM = ['uebersicht', 'spiele', 'spieler', 'wuerfe'];
 // alte Schlüssel der Seiten → neue Navigation
-const ALIAS = { start: 'uebersicht', team: 'spiele', einzel: 'wuerfe' };
+const ALIAS = { start: 'uebersicht', team: 'spiele', einzel: 'training' };
+const EINZEL_KEYS = new Set(['training', 'entwicklung']);
+export const areaOfKey = (k) => (EINZEL_KEYS.has(k) || k === 'hilfe-einzel' ? 'einzel' : 'team');
 
 const LOGO = '<svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect x="1" y="1" width="28" height="28" rx="9" fill="#ECEDEF"/><circle cx="15" cy="15" r="7" fill="none" stroke="#0B0C0E" stroke-width="2"/><path d="M8 15h14M15 8v14" stroke="#0B0C0E" stroke-width="2" fill="none"/></svg>';
 
@@ -91,6 +103,7 @@ function dropdown(btn, build) {
 }
 
 export function topbar(session, active = '') {
+  const area = areaOfKey(active);
   // Suche
   const results = h('div', { class: 'search-res', hidden: true });
   const input = h('input', { type: 'search', 'aria-label': 'Suche', placeholder: 'Spieler, Spiele, Gegner suchen' });
@@ -114,7 +127,7 @@ export function topbar(session, active = '') {
   // Mannschaft wählen
   const teamLbl = h('span', {}, 'Mannschaft');
   const teamBadge = h('span', { class: 'tb-badge' }, '–');
-  const teamBtn = h('button', { type: 'button', class: 'head-chip' }, teamBadge, teamLbl, h('span', { class: 'icon dim', html: icon('pfeil', 16) }));
+  const teamBtn = h('button', { type: 'button', class: 'head-chip' }, teamBadge, h('span', { class: 'tb-txt' }, teamLbl), h('span', { class: 'icon dim', html: icon('pfeil', 16) }));
   const teamDd = dropdown(teamBtn, async (close) => {
     const d = await headData();
     if (!d.teams.length) return [h('div', { class: 'small muted', style: { padding: '10px' } }, 'Noch keine Mannschaft.'), h('a', { class: 'dd-item', href: '#/verein?tab=teams' }, '+ Mannschaft anlegen')];
@@ -123,7 +136,8 @@ export function topbar(session, active = '') {
       h('span', { class: 'tb-badge' }, t.short || initials(t.name, 3)), h('span', {}, t.name), h('span', { class: 'small muted' }, `${(t.players || []).length} Spieler`))),
     h('a', { class: 'dd-item muted', href: '#/verein?tab=teams' }, 'Mannschaften verwalten ›')];
   });
-  const season = h('span', { class: 'head-chip static' }, 'Saison');
+  const teamSub = h('span', { class: 'small dim tb-sub' }, '');
+  teamBtn.querySelector('.tb-txt').append(teamSub);
 
   // Glocke
   const bellDot = h('span', { class: 'bell-dot', hidden: true });
@@ -150,45 +164,71 @@ export function topbar(session, active = '') {
   headData().then((d) => {
     const cur = pickTeam(d.teams);
     teamBadge.textContent = cur ? (cur.short || initials(cur.name, 3)) : (d.club ? initials(d.club.name, 3) : '+');
-    teamLbl.textContent = cur ? `${d.club?.short || d.club?.name || ''}${d.club ? ' · ' : ''}${cur.name}` : (d.club?.name || 'Mannschaft anlegen');
-    season.textContent = `Saison ${cur?.saison || d.club?.saison || '–'}`;
+    teamLbl.textContent = cur ? cur.name : (d.club?.name || 'Mannschaft anlegen');
+    const ss = cur?.saison || d.club?.saison;
+    teamSub.textContent = ss ? `Saison ${ss}` : '';
     const n = openTasks(d.games).length;
     bellDot.hidden = !n; bellDot.textContent = n > 9 ? '9+' : String(n);
+    bellDd.hidden = !n || area !== 'team';
     const nm = d.profile?.spieler || (session?.user?.email ? session.user.email.split('@')[0] : 'Ich');
     avatar.textContent = initials(nm, 2) || 'IC';
     who.firstChild.textContent = nm;
-    who.lastChild.textContent = d.profile?.rolle === 'einzel' ? 'Spieler' : (cur ? `Trainer ${cur.name}` : 'Trainer');
+    who.lastChild.textContent = area === 'einzel' ? 'Einzelspieler' : (cur ? `Trainer ${cur.name}` : 'Trainer');
   }).catch(() => {});
 
-  return h('header', { class: 'app-head' },
-    h('a', { class: 'brand', href: '#/' }, h('span', { class: 'logo', html: LOGO }), 'ProStats'),
-    search,
-    h('div', { class: 'head-right' }, teamDd, season, bellDd, userDd));
+  // Umschalter der beiden Bereiche
+  const sw = h('div', { class: 'area-switch', role: 'tablist', 'aria-label': 'Bereich' },
+    h('a', { href: '#/', role: 'tab', 'aria-selected': String(area === 'team'), onClick: () => setArea('team') }, 'Team'),
+    h('a', { href: '#/einzel', role: 'tab', 'aria-selected': String(area === 'einzel'), onClick: () => setArea('einzel') }, 'Einzelspieler'));
+  bellDd.hidden = true;
+  return h('header', { class: `app-head area-${area}` },
+    h('a', { class: 'brand', href: area === 'einzel' ? '#/einzel' : '#/' }, h('span', { class: 'logo', html: LOGO }), h('span', { class: 'brand-t' }, 'ProStats')),
+    sw,
+    area === 'team' ? search : h('span', { class: 'head-gap' }),
+    h('div', { class: 'head-right' }, area === 'team' ? teamDd : null, bellDd, userDd));
 }
 
-function rail(active) {
+const lastShooter = () => { try { return localStorage.getItem('ps2:lastShooter') || 'Ich'; } catch { return 'Ich'; } };
+const hrefOf = (n) => (n.key === 'entwicklung' ? `#/einzel/${encodeURIComponent(lastShooter())}` : n.href);
+const navOf = (area) => (area === 'einzel' ? NAV_EINZEL : NAV_TEAM);
+
+function rail(active, area) {
+  const items = navOf(area);
   return h('nav', { class: 'rail', 'aria-label': 'Hauptmenü' },
-    ...NAV.map((n) => h('a', { href: n.href, 'aria-current': n.key === active ? 'page' : null }, h('span', { class: 'icon', html: icon(n.key) }), n.label)),
+    ...items.filter((n) => !n.small).map((n) => h('a', { href: hrefOf(n), 'aria-current': n.key === active ? 'page' : null }, h('span', { class: 'icon', html: icon(n.key) }), n.label)),
     h('span', { class: 'rail-sp' }),
-    h('a', { href: '#/hilfe', 'aria-current': active === 'hilfe' ? 'page' : null }, h('span', { class: 'icon', html: icon('hilfe') }), 'Hilfe'));
+    ...items.filter((n) => n.small).map((n) => h('a', { class: 'small-item', href: hrefOf(n), 'aria-current': n.key === active ? 'page' : null }, h('span', { class: 'icon', html: icon(n.key, 18) }), n.label)),
+    h('a', { class: 'small-item', href: '#/hilfe', 'aria-current': active === 'hilfe' ? 'page' : null }, h('span', { class: 'icon', html: icon('hilfe', 18) }), 'Hilfe'));
 }
 
-function bottomNav(active) {
+function bottomNav(active, area) {
+  if (area === 'einzel') {
+    return h('nav', { class: 'bottomnav three', 'aria-label': 'Hauptmenü' },
+      ...NAV_EINZEL.map((n) => h('a', { href: hrefOf(n), 'aria-current': n.key === active ? 'page' : null }, h('span', { class: 'icon', html: icon(n.key) }), n.label)),
+      h('a', { href: '#/hilfe', 'aria-current': active === 'hilfe' ? 'page' : null }, h('span', { class: 'icon', html: icon('hilfe') }), 'Hilfe'));
+  }
   const more = h('div', { class: 'more-sheet', hidden: true },
-    ...NAV.filter((n) => !MOBILE.includes(n.key)).concat([{ key: 'hilfe', href: '#/hilfe', label: 'Hilfe' }]).map((n) => h('a', { href: n.href, 'aria-current': n.key === active ? 'page' : null }, h('span', { class: 'icon', html: icon(n.key) }), n.label)));
-  const moreActive = !MOBILE.includes(active);
+    ...NAV_TEAM.filter((n) => !MOBILE_TEAM.includes(n.key)).concat([{ key: 'hilfe', href: '#/hilfe', label: 'Hilfe' }]).map((n) => h('a', { href: n.href, 'aria-current': n.key === active ? 'page' : null }, h('span', { class: 'icon', html: icon(n.key) }), n.label)));
+  const moreActive = !MOBILE_TEAM.includes(active);
   const moreBtn = h('button', { type: 'button', 'aria-current': moreActive ? 'page' : null, onClick: () => { more.hidden = !more.hidden; } }, h('span', { class: 'icon', html: icon('mehr') }), 'Mehr');
   return h('nav', { class: 'bottomnav', 'aria-label': 'Hauptmenü' },
-    ...NAV.filter((n) => MOBILE.includes(n.key)).map((n) => h('a', { href: n.href, 'aria-current': n.key === active ? 'page' : null }, h('span', { class: 'icon', html: icon(n.key) }), n.label)),
+    ...NAV_TEAM.filter((n) => MOBILE_TEAM.includes(n.key)).map((n) => h('a', { href: n.href, 'aria-current': n.key === active ? 'page' : null }, h('span', { class: 'icon', html: icon(n.key) }), n.label)),
     moreBtn, more);
 }
+
+/** Zuletzt benutzter Bereich (für Hilfe-Seite, die zu keinem Bereich gehört). */
+export function setArea(a) { try { localStorage.setItem('ps2:area', a); } catch { /* egal */ } }
+export function lastArea() { try { return localStorage.getItem('ps2:area') === 'einzel' ? 'einzel' : 'team'; } catch { return 'team'; } }
 
 /** Seitenrahmen. Gibt das <main> zurück, in das die Seite ihren Inhalt hängt. */
 export function shell(root, session, active) {
   active = ALIAS[active] || active;
   invalidateHead();
-  const page = h('main', { class: 'page with-nav' });
-  root.append(topbar(session, active), h('div', { class: 'app-body' }, rail(active), page), bottomNav(active));
+  // Hilfe gehört zu keinem Bereich: im zuletzt benutzten bleiben
+  const area = active === 'hilfe' ? lastArea() : areaOfKey(active);
+  if (active !== 'hilfe') setArea(area);
+  const page = h('main', { class: `page with-nav area-${area}` });
+  root.append(topbar(session, active === 'hilfe' ? (area === 'einzel' ? 'hilfe-einzel' : 'hilfe') : active), h('div', { class: 'app-body' }, rail(active, area), page), bottomNav(active, area));
   if (!store.remote) {
     page.append(h('div', { class: 'banner' }, 'Lokaler Modus: Supabase ist noch nicht verbunden. Alles wird nur in diesem Browser gespeichert.'));
   }

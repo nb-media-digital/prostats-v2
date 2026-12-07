@@ -8,13 +8,13 @@ import * as store from '../store.js';
 import { h, clear, toast, fmtTime, download, csvCell } from '../ui/dom.js';
 import { fileCache } from '../core/files.js';
 import { loadVision } from '../core/vision.js';
-import { ShotTracker, pickBall, summarize } from '../core/shotlogic.js';
+import { ShotTracker, pickBall, summarize, POSE as POSE_I } from '../core/shotlogic.js';
 import { findBallBlobs, estimateShift } from '../core/motionball.js';
-import { findRim, netMotion, netBox, patchOf, trackPatch } from '../core/rimfind.js';
+import { findRim, findHoop, netMotion, netBox, patchOf, trackPatch } from '../core/rimfind.js';
 import { shotDistance, bodyPx, zoneFromDist, LENSES } from '../core/shotgeo.js';
 
 export const ZONES = ['Auto', 'Frei', 'Korbleger', 'Freiwurf', 'Mitteldistanz', 'Ecke links', 'Ecke rechts', 'Dreier'];
-const DEFAULT_SETTINGS = { source: 'kamera', camera: 'environment', zone: 'Auto', genau: false, skelett: true, skelettGenau: false, sound: true, toleranz: 0.55, rim: null, aufnahme: true, groesse: 1.75, linse: 'haupt', folgen: true };
+const DEFAULT_SETTINGS = { source: 'kamera', camera: 'environment', zone: 'Auto', genau: false, skelett: true, skelettGenau: false, sound: true, toleranz: 0.55, rim: null, board: null, aufnahme: true, groesse: 1.75, linse: 'haupt', folgen: true };
 const KIND = { swish: 'Swish', ring: 'Ring rein', 'ring-raus': 'Ring raus', vorbei: 'vorbei', airball: 'Airball' };
 const de1 = (v) => (typeof v === 'number' ? v.toFixed(1).replace('.', ',') : '–');
 
@@ -161,6 +161,15 @@ export async function renderShots(root, id) {
     if (video.duration) { seek.value = String(Math.round((video.currentTime / video.duration) * 1000)); tLabel.textContent = `${fmtTime(video.currentTime)} / ${fmtTime(video.duration)}`; }
   }
   for (const ev of ['play', 'pause', 'timeupdate']) video.addEventListener(ev, updateVbar);
+  // Beim Start den Korb von selbst suchen (Brett, Ring, Netz – braucht keine KI-Modelle).
+  // Bis zu 3 Versuche (Kamera braucht kurz für die Belichtung). Klappt es nicht, bleibt das Antippen.
+  let autoTries = 0;
+  function tryAuto() {
+    if (S.rim || autoTries >= 3) return;
+    autoTries++;
+    setTimeout(() => { if (S.rim || placing !== 'left' || leftPt) return; autoFind(true); if (!S.rim) tryAuto(); }, autoTries === 1 ? 700 : 2000);
+  }
+  video.addEventListener('loadeddata', () => { autoTries = 0; tryAuto(); });
   video.addEventListener('seeked', () => { tracker.reset(); tracker.trail.length = 0; tracker.poses.length = 0; prevSmall = null; });
 
   // ---------- KI ----------
@@ -172,7 +181,7 @@ export async function renderShots(root, id) {
     try {
       vision = await loadVision({ genau: S.genau, mitSkelett: S.skelett, skelettGenau: S.skelettGenau, onStep: (t) => { aiChip.textContent = t; } });
       visionState = 'an';
-      if (!S.rim) { startPlacing(); setTimeout(() => autoFind(true), 800); }
+      if (!S.rim) { startPlacing(); tryAuto(); }
     } catch (err) {
       console.error(err);
       visionState = 'fehler'; visionErr = err.message;
@@ -247,7 +256,7 @@ export async function renderShots(root, id) {
   });
   function setRim(rim, vw = video.videoWidth, vh = video.videoHeight) {
     S.rim = { cx: rim.cx / vw, cy: rim.cy / vh, w: rim.w / vw, h: Math.max(0.05, Math.min(0.9, rim.h / rim.w)) };
-    refPatch = null; save();
+    S.board = null; refPatch = null; save();
   }
   /** Aktuelles Videobild verkleinert (max. Kantenlänge L) als Pixel. */
   const grabC = h('canvas'), grabX = grabC.getContext('2d', { willReadFrequently: true });
@@ -259,17 +268,25 @@ export async function renderShots(root, id) {
     grabX.drawImage(video, 0, 0, w, hh);
     return { px: grabX.getImageData(0, 0, w, hh).data, w, h: hh, k };
   }
-  /** Ring automatisch suchen (Farbe + Form + Netz darunter). quiet: beim Start nur übernehmen, wenn sehr sicher. */
+  /** Korb automatisch suchen: Brett (weiße Linien), Ring (Farbe + Form) und Netz darunter.
+   *  quiet: beim Start nur übernehmen, wenn sicher – sonst bleibt das Antippen. */
   function autoFind(quiet = false) {
     const fr = grabSmall(480);
     if (!fr) { if (!quiet) toast('Noch kein Bild – Kamera oder Video starten.', 'err'); return; }
-    const r = findRim(fr.px, fr.w, fr.h);
-    if (r && r.score >= (quiet ? 0.85 : 0.7)) {
-      setRim({ cx: r.cx / fr.k, cy: r.cy / fr.k, w: r.w / fr.k, h: r.h / fr.k });
-      placing = ''; setHint(''); el.classList.remove('placing');
-      showRimSize('Ring gefunden – liegt die Ellipse genau auf dem Ring und das Netz im Rahmen darunter?');
-      paint();
-    } else if (!quiet) toast('Ring nicht sicher gefunden (Gegenlicht oder rote Wand dahinter?). Bitte linken und rechten Ringrand antippen.', 'info');
+    const hoop = findHoop(fr.px, fr.w, fr.h);
+    const r = hoop?.rim;
+    const sure = !!r && (hoop.board ? hoop.score >= 0.6 : r.score >= (quiet ? 0.85 : 0.7));
+    if (!sure) {
+      if (!quiet) toast('Korb nicht sicher gefunden (schräge Ansicht von unten, Gegenlicht oder rote Wand dahinter?). Bitte linken und rechten Ringrand antippen.', 'info');
+      return;
+    }
+    const k = fr.k, vw = video.videoWidth, vh = video.videoHeight;
+    setRim({ cx: r.cx / k, cy: r.cy / k, w: r.w / k, h: r.h / k });
+    const b = hoop.board;
+    if (b) { S.board = { x0: b.x0 / k / vw, y0: b.y0 / k / vh, x1: b.x1 / k / vw, y1: b.y1 / k / vh }; save(); }
+    placing = ''; setHint(''); el.classList.remove('placing');
+    showRimSize(`KI hat ${b ? 'Brett, Ring und Netz' : 'Ring und Netz'} gefunden. Liegt die weiße Ellipse genau auf dem Ring? Sonst „Neu antippen“.`);
+    paint();
   }
   const rimSize = h('input', { type: 'range', min: 10, max: 300, value: 60, 'aria-label': 'Ringbreite' });
   const rimTilt = h('input', { type: 'range', min: 5, max: 90, value: 25, 'aria-label': 'Höhe der Ellipse' });
@@ -310,7 +327,9 @@ export async function renderShots(root, id) {
     if (!tr || tr.conf < 0.2 || tr.err > 22) return;
     const nx = refAt.cx + tr.dx / k, ny = refAt.cy + tr.dy / k;
     if (Math.hypot(nx - rim.cx, ny - rim.cy) < 1.5) return;
+    const dx = (nx - rim.cx) / video.videoWidth, dy = (ny - rim.cy) / video.videoHeight;
     S.rim.cx = nx / video.videoWidth; S.rim.cy = ny / video.videoHeight;
+    if (S.board) { S.board = { x0: S.board.x0 + dx, x1: S.board.x1 + dx, y0: S.board.y0 + dy, y1: S.board.y1 + dy }; }
     save();
   }
 
@@ -323,6 +342,66 @@ export async function renderShots(root, id) {
   smallC.width = SMALL; smallC.height = SMALL;
   let prevSmall = null, prevCropKey = '';
   let frameNo = 0, lastPose = null, lastDets = [], lastBall = null, fps = 0, fpsT = performance.now(), fpsN = 0, lastVT = -1;
+
+  // Mehrere Spieler im Bild: Werfer = wer den Ball in der Hand hat, sonst wer es zuletzt war, sonst der Größte im Bild
+  let otherPoses = [], shooterAt = null;
+  const visP = (p) => p && (p.v ?? 1) > 0.4;
+  const hipOf = (lm) => ({ x: (lm[POSE_I.lHip].x + lm[POSE_I.rHip].x) / 2, y: (lm[POSE_I.lHip].y + lm[POSE_I.rHip].y) / 2 });
+  const sizeOf = (lm) => Math.abs(lm[0].y - (lm[POSE_I.lAnkle].y + lm[POSE_I.rAnkle].y) / 2) || 1;
+  function pickShooter(all, t) {
+    if (!all.length) return -1;
+    let pick = -1;
+    if (all.length === 1) pick = 0;
+    const b = tracker.last();
+    if (pick < 0 && b && t - b.t < 0.4) {
+      let bd = Infinity;
+      all.forEach((lm, i) => {
+        for (const k of [POSE_I.lWrist, POSE_I.rWrist]) {
+          if (!visP(lm[k])) continue;
+          const d = Math.hypot(lm[k].x - b.x, lm[k].y - b.y) / sizeOf(lm);
+          if (d < bd) { bd = d; pick = i; }
+        }
+      });
+      if (bd > 0.35) pick = -1;
+    }
+    if (pick < 0 && shooterAt) {
+      let bd = Infinity;
+      all.forEach((lm, i) => { const c = hipOf(lm), d = Math.hypot(c.x - shooterAt.x, c.y - shooterAt.y); if (d < bd) { bd = d; pick = i; } });
+    }
+    if (pick < 0) { pick = 0; all.forEach((lm, i) => { if (sizeOf(lm) > sizeOf(all[pick])) pick = i; }); }
+    shooterAt = hipOf(all[pick]);
+    return pick;
+  }
+  // Ball-Tempo: Pixel pro Sekunde → Meter pro Sekunde über eine bekannte Größe in der Nähe
+  // (am Korb: Ring 0,46 m, sonst: Körpergröße des Werfers). Nur die Bewegung quer zur Kamera ist sichtbar → Schätzung.
+  let speedNow = null, speedT = 0;
+  function ballSpeed(rim) {
+    const l = tracker.last();
+    if (!l || tracker.trail.length < 3) return null;
+    const v = Math.hypot(l.vx, l.vy);
+    const body = lastPose ? bodyPx(lastPose) : null;
+    let mpp = null;
+    if (rim && (!body || Math.hypot(l.x - rim.cx, l.y - rim.cy) < rim.w * 3)) mpp = 0.46 / rim.w;
+    else if (body) mpp = (S.groesse || 1.75) / body.h;
+    if (!mpp) return null;
+    const kmh = v * mpp * 3.6;
+    return kmh > 3 && kmh < 90 ? kmh : null;
+  }
+  /** Abwurf-Tempo eines Wurfs (km/h): Ballbahn kurz nach dem Abwurf, Maßstab über die Körpergröße des Werfers. */
+  function releaseSpeed(ev) {
+    const tr = ev.form?.tRelease;          // nur mit erkanntem Abwurf (Skelett) – sonst stimmt der Maßstab nicht
+    if (typeof tr !== 'number') return null;
+    const pts = tracker.trail.filter((p) => p.t >= tr && p.t <= tr + 0.3);
+    if (pts.length < 3) return null;
+    let best = null;
+    for (const p of tracker.poses) if (!best || Math.abs(p.t - tr) < Math.abs(best.t - tr)) best = p;
+    const body = best && Math.abs(best.t - tr) < 0.6 ? bodyPx(best.lm) : null;
+    if (!body) return null;
+    const a = pts[0], z = pts[pts.length - 1];
+    const v = Math.hypot(z.x - a.x, z.y - a.y) / Math.max(1e-3, z.t - a.t);
+    const kmh = v * ((S.groesse || 1.75) / body.h) * 3.6;
+    return kmh > 5 && kmh < 80 ? Math.round(kmh) : null;
+  }
 
   // Skelett glätten: kleine Zitterbewegungen raus, schnelle echte Bewegungen (Abwurf) bleiben
   let smooth = null, smoothT = 0;
@@ -408,17 +487,24 @@ export async function renderShots(root, id) {
         }
       }
       if (S.skelett && frameNo % 2 === 0) {
-        const lm = vision.pose(fullC, t * 1000);
-        lastPose = smoothPose(lm ? lm.map((p) => ({ x: p.x * vw, y: p.y * vh, v: p.v })) : null, t, vh);
+        const all = vision.poses(fullC, t * 1000).map((lm) => lm.map((p) => ({ x: p.x * vw, y: p.y * vh, v: p.v })));
+        const sh = pickShooter(all, t);
+        otherPoses = all.filter((_, i) => i !== sh);
+        lastPose = smoothPose(sh >= 0 ? all[sh] : null, t, vh);
       }
     }
     lastDets = dets;
     const ball = pickBall(dets, tracker.last(), t, rim?.w || vw * 0.06);
     lastBall = ball;
     const ev = tracker.update(t, ball, S.skelett && frameNo % 2 === 0 ? lastPose : null);
+    if (ball) {
+      const s = ballSpeed(rim);
+      if (s !== null) { speedNow = speedNow === null || t - speedT > 0.4 ? s : speedNow * 0.7 + s * 0.3; speedT = t; }
+    } else if (t - speedT > 0.4) speedNow = null;
     if (ev) {
       const dist = distanceFor(ev, rim, vw, vh);
-      addShot(ev.made, true, { conf: ev.conf, form: { ...ev.form, entry: ev.entry }, kind: ev.kind, side: ev.side, apex: ev.apex, dist, t: isVideo() ? ev.t : (rec ? recTime() : null) });
+      const speed = releaseSpeed(ev);
+      addShot(ev.made, true, { conf: ev.conf, form: { ...ev.form, entry: ev.entry }, kind: ev.kind, side: ev.side, apex: ev.apex, dist, speed, t: isVideo() ? ev.t : (rec ? recTime() : null) });
       if (ev.conf === 'unsicher') toast(`Unsicher erkannt: ${ev.made ? 'Treffer' : 'Fehlwurf'} – in der Liste (📊) korrigierbar.`, 'info');
     }
     fpsN++;
@@ -433,19 +519,23 @@ export async function renderShots(root, id) {
     const P = (x, y) => [tf.ox + x * tf.s, tf.oy + y * tf.s];
     const rim = rimPx();
     // Skelett
-    if (S.skelett && lastPose && vision) {
-      g.lineWidth = 3 * scale; g.strokeStyle = 'rgba(236,237,239,0.9)';
+    const drawSkel = (lm, line, dot, lw, r) => {
+      g.lineWidth = lw * scale; g.strokeStyle = line;
       g.beginPath();
       for (const [a, b] of vision.connections) {
         if (a < 11 || b < 11) continue;   // Gesicht weglassen
-        const pa = lastPose[a], pb = lastPose[b];
+        const pa = lm[a], pb = lm[b];
         if ((pa.v ?? 1) < 0.4 || (pb.v ?? 1) < 0.4) continue;
         const [x1, y1] = P(pa.x, pa.y), [x2, y2] = P(pb.x, pb.y);
         g.moveTo(x1, y1); g.lineTo(x2, y2);
       }
       g.stroke();
-      g.fillStyle = '#fff';
-      for (let i = 11; i < 33; i++) { const p = lastPose[i]; if ((p.v ?? 1) < 0.4) continue; const [x, y] = P(p.x, p.y); g.beginPath(); g.arc(x, y, 3.2 * scale, 0, 7); g.fill(); }
+      g.fillStyle = dot;
+      for (let i = 11; i < 33; i++) { const p = lm[i]; if ((p.v ?? 1) < 0.4) continue; const [x, y] = P(p.x, p.y); g.beginPath(); g.arc(x, y, r * scale, 0, 7); g.fill(); }
+    };
+    if (S.skelett && vision) {
+      for (const lm of otherPoses) drawSkel(lm, 'rgba(236,237,239,0.3)', 'rgba(236,237,239,0.4)', 2, 2.2);   // andere Spieler
+      if (lastPose) drawSkel(lastPose, 'rgba(236,237,239,0.9)', '#fff', 3, 3.2);                            // Werfer
     }
     // Ballbahn
     const tr = tracker.trail;
@@ -462,8 +552,33 @@ export async function renderShots(root, id) {
     }
     if (lastBall) {
       const [x, y] = P(lastBall.x, lastBall.y);
+      const rr = Math.max(6 * scale, lastBall.r * tf.s);
       g.strokeStyle = '#FB923C'; g.lineWidth = 3 * scale;
-      g.beginPath(); g.arc(x, y, Math.max(6 * scale, lastBall.r * tf.s), 0, 7); g.stroke();
+      g.beginPath(); g.arc(x, y, rr, 0, 7); g.stroke();
+      if (speedNow !== null) {   // Tempo neben dem Ball
+        g.save();
+        g.font = `700 ${Math.round(13 * scale)}px Inter, system-ui, sans-serif`;
+        const txt = `${Math.round(speedNow)} km/h`, tw = g.measureText(txt).width;
+        g.fillStyle = 'rgba(11,12,14,0.7)'; roundRect(g, x + rr + 6 * scale, y - 11 * scale, tw + 12 * scale, 20 * scale, 6 * scale); g.fill();
+        g.fillStyle = '#FB923C'; g.textAlign = 'left'; g.fillText(txt, x + rr + 12 * scale, y + 4 * scale);
+        g.restore();
+      }
+    }
+    // Brett (von der KI gefunden)
+    const setup = !rimPanel.hidden;
+    const label = (txt, x, y) => {
+      g.save(); g.font = `700 ${Math.round(12 * scale)}px Inter, system-ui, sans-serif`;
+      const tw = g.measureText(txt).width;
+      g.fillStyle = 'rgba(11,12,14,0.75)'; roundRect(g, x - tw / 2 - 6 * scale, y - 13 * scale, tw + 12 * scale, 18 * scale, 5 * scale); g.fill();
+      g.fillStyle = '#ECEDEF'; g.textAlign = 'center'; g.fillText(txt, x, y); g.restore();
+    };
+    if (rim && S.board && video.videoWidth) {
+      const vw = video.videoWidth, vh = video.videoHeight;
+      const [bx0, by0] = P(S.board.x0 * vw, S.board.y0 * vh), [bx1, by1] = P(S.board.x1 * vw, S.board.y1 * vh);
+      g.save(); g.setLineDash([8 * scale, 6 * scale]); g.lineWidth = 1.5 * scale;
+      g.strokeStyle = setup ? 'rgba(236,237,239,0.8)' : 'rgba(236,237,239,0.25)';
+      g.strokeRect(bx0, by0, bx1 - bx0, by1 - by0); g.restore();
+      if (setup) label('Brett', (bx0 + bx1) / 2, by0 - 6 * scale);
     }
     // Ring
     if (rim) {
@@ -480,6 +595,7 @@ export async function renderShots(root, id) {
       g.save(); g.setLineDash([6 * scale, 5 * scale]); g.lineWidth = 1.5 * scale;
       g.strokeStyle = net?.spike ? 'rgba(250,204,21,0.95)' : 'rgba(236,237,239,0.55)';
       g.strokeRect(nx0, ny0, nx1 - nx0, ny1 - ny0); g.restore();
+      if (setup) { label('Ring', x - (rim.w / 2) * tf.s - 26 * scale, y + 4 * scale); label('Netz', nx1 + 26 * scale, (ny0 + ny1) / 2 + 4 * scale); }
     }
     // Lupe beim Setzen: schon gesetzter linker Punkt
     if (placing === 'right' && leftPt) { const [x, y] = P(leftPt.x, leftPt.y); g.fillStyle = '#FACC15'; g.beginPath(); g.arc(x, y, 5 * scale, 0, 7); g.fill(); }
@@ -612,6 +728,7 @@ export async function renderShots(root, id) {
         h('span', { class: 'small dim' }, s.auto ? (s.conf === 'unsicher' && !s.korrigiert ? 'KI ⚠ unsicher' : 'KI') : 'Hand'),
         s.kind ? h('span', { class: 'small dim' }, KIND[s.kind] || s.kind) : null,
         typeof s.dist === 'number' ? h('span', { class: 'small dim' }, `≈ ${de1(s.dist)} m`) : null,
+        typeof s.speed === 'number' ? h('span', { class: 'small dim' }, `${s.speed} km/h`) : null,
         s.form?.elbow ? h('span', { class: 'small dim' }, `Ellb. ${s.form.elbow}° · Abw. ${fmtForm(s.form.angle)}`) : null,
         h('span', { class: 'spacer' }),
         isVideo() && typeof s.t === 'number' ? h('button', { class: 'btn sm ghost', onClick: () => { video.currentTime = Math.max(0, (s.form?.tRelease ?? s.t) - 1.5); video.play(); closeSheet(); } }, '▶') : null,
@@ -634,6 +751,7 @@ export async function renderShots(root, id) {
           sm.form.entry ? formRow('Eintrittswinkel am Ring', 'entry', 'steiler (über 40°) = mehr Platz im Ring') : null)) : h('p', { class: 'small dim' }, 'Skelett ist aus (Einstellungen).'),
       Object.keys(sm.kinds || {}).length ? h('div', { class: 'row' }, ...Object.entries(sm.kinds).map(([k, n]) => h('span', { class: 'chip' }, `${KIND[k] || k}: ${n}`))) : null,
       (() => { const d = shots.map((s) => s.dist).filter((x) => typeof x === 'number'); return d.length ? h('p', { class: 'small' }, `Entfernung: Ø ${de1(d.reduce((a, b) => a + b, 0) / d.length)} m (${de1(Math.min(...d))}–${de1(Math.max(...d))} m) · geschätzt aus Ring- und Körpergröße`) : null; })(),
+      (() => { const v = shots.map((s) => s.speed).filter((x) => typeof x === 'number'); return v.length ? h('p', { class: 'small' }, `Abwurf-Tempo: Ø ${Math.round(v.reduce((a, b) => a + b, 0) / v.length)} km/h (${Math.min(...v)}–${Math.max(...v)}) · geschätzt, nur die Bewegung quer zur Kamera zählt`) : null; })(),
       h('p', { class: 'small dim' }, 'Wichtig ist der Unterschied zwischen Treffern und Fehlwürfen: Da steckt dein Fehler. Die Werte sind Schätzungen aus einem Handyvideo.'),
       h('h3', {}, `Alle Würfe (${shots.length})`),
       shots.length ? list : h('p', { class: 'small dim' }, 'Noch keine Würfe.'),
@@ -642,8 +760,8 @@ export async function renderShots(root, id) {
         shots.length ? h('button', { class: 'btn sm ghost danger', onClick: () => { if (confirm('Alle Würfe dieser Einheit löschen?')) { shots.length = 0; save(); renderStats(); paint(); } } }, 'Alle löschen') : null)));
   }
   function exportCsv() {
-    const rows = [['Nr', 'Treffer', 'Position', 'Art', 'Entfernung (m)', 'Erkannt', 'Unsicher', 'Videozeit', 'Uhrzeit', 'Ellbogen', 'Knie', 'Abwurfwinkel', 'Eintrittswinkel', 'Scheitel ueber Ring (m)']];
-    for (const s of shots) rows.push([s.n, s.made ? 1 : 0, s.zone || 'Frei', KIND[s.kind] || '', typeof s.dist === 'number' ? de1(s.dist) : '', s.auto ? 'KI' : 'Hand', s.conf === 'unsicher' && !s.korrigiert ? 1 : 0, typeof s.t === 'number' ? s.t.toFixed(1) : '', s.ts || '', s.form?.elbow ?? '', s.form?.knee ?? '', s.form?.angle ?? '', s.form?.entry ?? '', typeof s.apex === 'number' ? de1(s.apex) : '']);
+    const rows = [['Nr', 'Treffer', 'Position', 'Art', 'Entfernung (m)', 'Abwurf-Tempo (km/h)', 'Erkannt', 'Unsicher', 'Videozeit', 'Uhrzeit', 'Ellbogen', 'Knie', 'Abwurfwinkel', 'Eintrittswinkel', 'Scheitel ueber Ring (m)']];
+    for (const s of shots) rows.push([s.n, s.made ? 1 : 0, s.zone || 'Frei', KIND[s.kind] || '', typeof s.dist === 'number' ? de1(s.dist) : '', typeof s.speed === 'number' ? s.speed : '', s.auto ? 'KI' : 'Hand', s.conf === 'unsicher' && !s.korrigiert ? 1 : 0, typeof s.t === 'number' ? s.t.toFixed(1) : '', s.ts || '', s.form?.elbow ?? '', s.form?.knee ?? '', s.form?.angle ?? '', s.form?.entry ?? '', typeof s.apex === 'number' ? de1(s.apex) : '']);
     download(`Wurftraining_${(game.heim || 'Spieler').replace(/\W+/g, '_')}_${game.datum || ''}.csv`, '﻿' + rows.map((r) => r.map(csvCell).join(';')).join('\n'), 'text/csv');
   }
 
@@ -657,7 +775,7 @@ export async function renderShots(root, id) {
       h('div', { class: 'row', style: { justifyContent: 'space-between' } }, h('h2', {}, 'Einstellungen'), h('button', { class: 'btn sm ghost', onClick: closeSheet }, 'Schließen')),
       h('div', { class: 'small dim' }, visionState === 'an' ? `KI läuft auf deinem Gerät (${fps || '–'} Bilder/s).` : visionState === 'fehler' ? `KI-Fehler: ${visionErr}` : 'KI wird geladen …'),
       h('button', { class: 'set-row', onClick: () => { closeSheet(); startPlacing(); } }, h('span', {}, '🎯 Ring neu setzen (linker + rechter Rand)'), h('span', { class: 'spacer' }), '›'),
-      h('button', { class: 'set-row', onClick: () => { closeSheet(); autoFind(false); } }, h('span', {}, '🔍 Ring automatisch suchen'), h('span', { class: 'spacer' }), '›'),
+      h('button', { class: 'set-row', onClick: () => { closeSheet(); autoFind(false); } }, h('span', {}, '🔍 Korb automatisch suchen (Brett, Ring, Netz)'), h('span', { class: 'spacer' }), '›'),
       h('button', { class: 'set-row', onClick: () => { closeSheet(); showRimSize(); } }, h('span', {}, '↔ Ring-Ellipse anpassen'), h('span', { class: 'spacer' }), '›'),
       sw('Ring folgt der Kamera (falls das Handy verrutscht)', 'folgen'),
       h('div', { class: 'set-row' }, h('span', {}, 'Körpergröße Werfer'), h('span', { class: 'spacer' }),
@@ -736,7 +854,7 @@ export async function renderShots(root, id) {
 
   function leave() {
     if (rec && !confirm('Die Aufnahme läuft noch. Wirklich verlassen? Das Video geht verloren.')) return;
-    location.hash = `#/spieler/${encodeURIComponent((game.heim || 'Ich').trim())}`;
+    location.hash = `#/einzel/${encodeURIComponent((game.heim || 'Ich').trim())}`;
   }
 
   return {

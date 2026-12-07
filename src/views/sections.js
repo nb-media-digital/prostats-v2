@@ -1,12 +1,11 @@
-// Würfe (#/wuerfe), Fünfer (#/fuenfer), Video (#/video) und Export (#/export) – die übrigen Bereiche der Navigation aus dem Design.
+// Bereich Team: Würfe (#/wuerfe, Wurfkarte aus Spielen), Fünfer (#/fuenfer), Video (#/video, über Export/Spiele erreichbar) und Export (#/export).
 import * as store from '../store.js';
 import { h, clear, toast, fmtDate, download, csvCell } from '../ui/dom.js';
 import { shell } from './topbar.js';
 import { loadTeamData, de, pctTxt, sign, mmss } from './teamdata.js';
 import { shotCourt } from './court.js';
 import { ZONES, zoneCounts, seasonLineups, playerSeason, distToRim } from '../core/gamestats.js';
-import { modeTile, newTrainingForm, gameCard, emptyState, playerHref, MODE_BADGE, modeOf } from './games.js';
-import { groupPlayers } from './einzel.js';
+import { emptyState, playerHref, MODE_BADGE, modeOf } from './games.js';
 
 const seg = (items, cur, onPick, label) => h('div', { class: 'seg', role: 'group', 'aria-label': label },
   ...items.map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(cur === v), onClick: () => onPick(v) }, l)));
@@ -53,29 +52,10 @@ export async function renderWuerfe(root, session) {
           offen.length ? h('div', { class: 'stack', style: { marginTop: '12px', gap: '6px' } }, h('div', { class: 'small b' }, 'Wurforte nachtragen'),
             ...offen.slice(-6).reverse().map(({ s, n }) => h('a', { class: 'small', href: `#/uebersicht/${s.id}` }, `${fmtDate(s.datum) || '–'} vs ${s.names.them}: ${n} offen ›`))) : null))
         : emptyState('🎯', 'Noch keine Würfe aus Spielen', 'Würfe kommen aus ausgewerteten Spielen. Den Ort eines Wurfs tippst du beim Mitzählen oder in der Übersicht auf dem Halbfeld an.'));
-    host.append(trainingSection(D));
   }
   page.append(host);
   render();
-  if (location.hash.includes('neu=wurf')) host.querySelector('.mode-tile')?.click();
   return {};
-}
-
-function trainingSection(D) {
-  const formHost = h('div');
-  const tiles = h('div', { class: 'mode-tiles three' });
-  tiles.append(modeTile('wurf', (key, btn) => { [...tiles.children].forEach((b) => b.setAttribute('aria-pressed', String(b === btn))); clear(formHost).append(newTrainingForm({ teamsList: D.teams, games: D.games, onCancel: () => clear(formHost) })); }));
-  const players = groupPlayers(D.trainings);
-  const recent = D.trainings.slice().sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')).slice(0, 6);
-  return h('section', { class: 'stack' },
-    h('h2', { class: 'sec-h' }, 'Wurftraining mit KI'),
-    h('p', { class: 'muted small' }, 'Handy aufs Stativ: Die KI findet Ring und Netz, erkennt jeden Wurf, Treffer oder Fehlwurf, die Entfernung und misst die Wurfform mit dem Skelett.'),
-    tiles, formHost,
-    players.length ? h('div', { class: 'pl-grid' }, ...players.map((p) => h('a', { class: 'card pl-card', href: playerHref(p.name) },
-      h('span', { class: 'pl-big' }, p.name.split(/\s+/).map((x) => x[0]).join('').slice(0, 2).toUpperCase()),
-      h('div', { style: { flex: 1, minWidth: 0 } }, h('div', { class: 'b' }, p.name), h('div', { class: 'small muted' }, `${p.sessions.length} ${p.sessions.length === 1 ? 'Training' : 'Trainings'} · zuletzt ${fmtDate(p.last) || '–'}`)),
-      h('div', { class: 'pl-card-v' }, h('div', { class: 'num b' }, p.att ? `${Math.round((100 * p.made) / p.att)} %` : '–'), h('div', { class: 'small muted' }, `${p.made}/${p.att}`))))) : null,
-    recent.length ? h('div', { class: 'games' }, ...recent.map((g) => gameCard(g, { onRemoved: () => location.reload() }))) : null);
 }
 
 // ---------- Fünfer ----------

@@ -6,7 +6,7 @@ import { shell } from './topbar.js';
 import { loadTeamData, de, pctTxt, sign } from './teamdata.js';
 import { shotCourt, miniCourt, heatOp } from './court.js';
 import { playerSeason, ZONES, zoneCounts, distribution } from '../core/gamestats.js';
-import { trainingBlock, groupPlayers } from './einzel.js';
+import { trainingSummary, trainingHref } from './einzel.js';
 import { emptyState, playerKey, playerHref } from './games.js';
 import { initials } from '../core/club.js';
 
@@ -18,8 +18,6 @@ export async function renderPlayers(root, session) {
   let D;
   try { D = await loadTeamData(); } catch (err) { toast(err.message, 'err'); return {}; }
   const roster = (D.team?.players || []).slice().sort((a, b) => (a.nr ?? 999) - (b.nr ?? 999));
-  const inTeam = new Set(roster.map((p) => playerKey(p.name)));
-  const trainees = groupPlayers(D.trainings).filter((p) => !inTeam.has(playerKey(p.name)));
   const card = (p) => {
     const s = playerSeason(D.stats, p.nr, p.name);
     return h('a', { class: 'card pl-card', href: playerHref(p.name) },
@@ -30,14 +28,9 @@ export async function renderPlayers(root, session) {
   page.append(
     h('section', { class: 'dash-head' },
       h('div', {}, h('div', { class: 'dash-eyebrow muted' }, D.team ? `${D.team.name} · Kader mit fester Nummer` : 'Spieler'), h('h1', {}, 'Spieler')),
-      h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/verein?tab=teams' }, '+ Spieler / Kader'), h('a', { class: 'btn ghost', href: '#/wuerfe?neu=wurf' }, '🏀 Wurftraining'))),
+      h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/verein?tab=teams' }, '+ Spieler / Kader'))),
     roster.length ? h('div', { class: 'pl-grid' }, ...roster.map(card))
       : emptyState('👥', 'Noch kein Kader', 'Leg unter „Verein“ eine Mannschaft an – den Kader erstellt die App aus Spielbericht, Foto oder Liste.', h('a', { class: 'btn primary', href: '#/verein?tab=teams' }, 'Kader anlegen')));
-  if (trainees.length) {
-    page.append(h('h2', {}, 'Einzelspieler (nur Training)'), h('div', { class: 'pl-grid' }, ...trainees.map((p) => h('a', { class: 'card pl-card', href: playerHref(p.name) },
-      h('span', { class: 'pl-big' }, initials(p.name, 2)), h('div', { style: { flex: 1 } }, h('div', { class: 'b' }, p.name), h('div', { class: 'small muted' }, `${p.sessions.length} Trainings`)),
-      h('div', { class: 'pl-card-v' }, h('div', { class: 'num b' }, p.att ? `${Math.round((100 * p.made) / p.att)} %` : '–'), h('div', { class: 'small muted' }, 'Quote'))))));
-  }
   return {};
 }
 
@@ -51,7 +44,7 @@ export async function renderPlayerPage(root, session, rawName) {
   const name = rp?.name || name0;
   const nr = rp?.nr ?? null;
   const season = rp ? playerSeason(D.stats, nr, name) : { games: [], tot: { n: 0 } };
-  const tb = await trainingBlock(name, D.games, D.teams);
+  const tb = trainingSummary(D.games, name);
   const S = { scope: 'season', mode: 'shots' };
   const host = h('div', { class: 'dash' });
   page.append(host);
@@ -70,10 +63,10 @@ export async function renderPlayerPage(root, session, rawName) {
         h('div', { style: { minWidth: 0 } },
           h('div', { class: 'dash-eyebrow' }, h('a', { href: '#/' }, 'Team-Dashboard'), h('span', {}, '/'), h('a', { href: '#/spieler' }, 'Spieler')),
           h('h1', {}, name),
-          h('div', { class: 'row', style: { gap: '8px', marginTop: '8px' } }, ...[rp?.pos, team?.name, `${n} ${n === 1 ? 'Spiel' : 'Spiele'}`, tb.count ? `${tb.count} Trainings` : null].filter(Boolean).map((x) => h('span', { class: 'chip' }, x))))),
+          h('div', { class: 'row', style: { gap: '8px', marginTop: '8px' } }, ...[rp?.pos, team?.name, `${n} ${n === 1 ? 'Spiel' : 'Spiele'}`].filter(Boolean).map((x) => h('span', { class: 'chip' }, x))))),
       n ? h('div', { class: 'row' },
         seg([['season', 'Saison'], ['last', 'Letztes Spiel']], S.scope, (v) => { S.scope = v; render(); }, 'Zeitraum wählen'),
-        seg([['shots', 'Würfe'], ['heat', 'Heatmap']], S.mode, (v) => { S.mode = v; render(); }, 'Ansicht wählen')) : null);
+        h('button', { type: 'button', class: 'btn', onClick: () => openCard() }, 'Spielerkarte')) : null);
     host.append(head);
 
     if (!n) {
@@ -125,8 +118,9 @@ export async function renderPlayerPage(root, session, rawName) {
         h('div', { class: 'card parkett' },
           h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'flex-start' } },
             h('div', {}, h('h2', {}, `Wurfkarte · ${scopeLabel}`), h('div', { class: 'small muted num' }, misses ? `${shots.length} Würfe · ${sm} Treffer · ${pctTxt(sm, shots.length)}` : `${sm} Treffer · Fehlwürfe nicht erfasst`)),
-            S.mode === 'heat' ? h('div', { class: 'legend small muted' }, 'kalt', h('span', { class: 'heat-bar' }), 'heiß') : h('div', { class: 'legend small muted' }, h('span', {}, h('i', { class: 'lg-dot made' }), 'Treffer'), h('span', {}, h('i', { class: 'lg-dot miss' }), 'Fehlwurf'))),
+            seg([['shots', 'Würfe'], ['heat', 'Heatmap']], S.mode, (v) => { S.mode = v; render(); }, 'Ansicht wählen')),
           shotCourt(shots, { heat: S.mode === 'heat' }),
+          S.mode === 'heat' ? h('div', { class: 'legend small muted' }, 'kalt', h('span', { class: 'heat-bar' }), 'heiß') : h('div', { class: 'legend small muted' }, h('span', {}, h('i', { class: 'lg-dot made' }), 'Treffer'), h('span', {}, h('i', { class: 'lg-dot miss' }), 'Fehlwurf')),
           placed.length < shots.length ? h('div', { class: 'small muted' }, `${shots.length - placed.length} Würfe ohne Ort – in der Übersicht des Spiels unter „Wurforte eintragen“ nachtragen.`) : null),
         h('div', { class: 'card zones-card' }, h('h2', {}, 'Zonen im Vergleich'), h('div', { class: 'small muted' }, `${scopeLabel} · Quote gegenüber Team-Schnitt`),
           h('div', { class: 'zr zr-h small dim' }, h('span', { class: 'zr-n' }, 'Zone'), h('span', {}, 'Würfe'), h('span', {}, 'Quote'), h('span', {}, 'vs. Team')),
@@ -154,7 +148,8 @@ export async function renderPlayerPage(root, session, rawName) {
       const cardData = { nr: nr ?? initials(name, 2), name, team: team?.name || '', pos: rp?.pos || '', season: seasonLabel,
         ppg: de(ppg), rpg: ext.length ? de(avg('reb', ext)) : '–', apg: ext.length ? de(avg('ast', ext)) : '–',
         fg: fga !== null && !lastScope ? pctTxt(fgmK, fga) : (T.fga ? pctTxt(T.fgmKnown, T.fga) : '–'), three: T.p3a ? pctTxt(T.p3mKnown, T.p3a) : `${a3m}`, ft: pctTxt(T.ftm, T.fta), shots: allShots };
-      const pc = h('div', { class: 'card pcard-wrap' }, h('h2', {}, 'Spielerkarte'),
+      cardRef = cardData;
+      const pc = h('div', { class: 'pcard-wrap' },
         h('div', { class: 'pcard' },
           h('div', { class: 'pc-top' }, h('span', {}, 'PROSTATS'), h('span', {}, seasonLabel ? `SAISON ${seasonLabel}` : 'SAISON')),
           h('div', { class: 'pc-id' }, h('span', { class: 'pc-nr' }, String(cardData.nr)), h('div', {}, h('div', { class: 'b' }, name), h('div', { class: 'small muted' }, [cardData.team, cardData.pos].filter(Boolean).join(' · ')))),
@@ -163,12 +158,25 @@ export async function renderPlayerPage(root, session, rawName) {
           h('div', { class: 'pc-foot num' }, h('span', {}, `FG ${cardData.fg}`), h('span', {}, `Dreier ${cardData.three}`), h('span', {}, `FW ${cardData.ft}`))),
         h('button', { type: 'button', class: 'btn primary', onClick: () => shareCard(cardData) }, 'Als Bild teilen'),
         h('div', { class: 'small dim', style: { textAlign: 'center' } }, 'PNG · 1080 × 1350 · für Instagram'));
-      host.append(h('section', { class: 'dash-row p2' }, ppgCard, srcCard, pc));
+      cardEl = pc;
+      host.append(h('section', { class: 'dash-row p2' }, ppgCard, srcCard));
     }
-    host.append(h('h2', { class: 'sec-h' }, 'Wurftraining'), tb.el);
+    // Wurftraining gehört zum Bereich Einzelspieler – hier nur ein Hinweis mit Link
+    host.append(h('a', { class: 'card ez-link', href: trainingHref(name) },
+      h('span', { class: 'pl-big' }, '🏀'),
+      h('div', { style: { flex: 1 } }, h('div', { class: 'b' }, 'Wurftraining'), h('div', { class: 'small muted' }, tb.count ? `${tb.count} ${tb.count === 1 ? 'Training' : 'Trainings'} · ${tb.att ? `${Math.round((100 * tb.made) / tb.att)} % (${tb.made}/${tb.att})` : 'noch keine Würfe'}` : 'Noch kein Training – im Bereich Einzelspieler starten')),
+      h('span', { class: 'small muted' }, tb.count ? 'Entwicklung ›' : 'Starten ›')));
+  }
+  let cardRef = null, cardEl = null;
+  function openCard() {
+    if (!cardEl) return;
+    const wrap = h('div', { class: 'modal-wrap', onClick: (e) => { if (e.target === wrap) wrap.remove(); } },
+      h('div', { class: 'modal card' }, h('div', { class: 'row', style: { justifyContent: 'space-between' } }, h('h2', {}, 'Spielerkarte'), h('button', { class: 'btn sm ghost', onClick: () => wrap.remove() }, 'Schließen')), cardEl));
+    document.body.append(wrap);
   }
   render();
-  return {};
+  void cardRef;
+  return { destroy() { document.querySelector('.modal-wrap')?.remove(); } };
 }
 
 // ---------- Spielerkarte als PNG (1080 × 1350) ----------

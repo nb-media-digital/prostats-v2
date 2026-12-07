@@ -48,7 +48,7 @@ export async function renderDashboard(root, session, gameId = null) {
 
   const byDate = D.stats.slice().reverse();
   let st = (gameId && D.stats.find((s) => s.id === gameId)) || byDate[0];
-  const S = { q: 0, mode: 'shots', sel: null };
+  const S = { q: 0, mode: 'shots', sel: null, tab: 'ueberblick' };
   const host = h('div', { class: 'dash' });
   page.append(host);
 
@@ -72,10 +72,12 @@ export async function renderDashboard(root, session, gameId = null) {
           h('span', { class: 'dh-opp' }, st.names.them),
           h('span', { class: `badge ${diff > 0 ? 'ok' : ''}` }, res))),
       h('div', { class: 'dh-r' },
-        h('div', { class: 'row' }, picker, h('a', { class: 'btn sm ghost', href: `#/spiel/${st.id}` }, 'Spiel öffnen')),
-        h('div', { class: 'row' },
-          seg([[0, 'Gesamt'], ...Array.from({ length: nQ }, (_, i) => [i + 1, i < 4 ? `V${i + 1}` : `OT${i - 3 || ''}`])], S.q, (v) => { S.q = v; render(); }, 'Viertel wählen'),
-          seg([['shots', 'Würfe'], ['heat', 'Heatmap']], S.mode, (v) => { S.mode = v; render(); }, 'Ansicht wählen'))));
+        h('div', { class: 'row' }, picker, h('a', { class: 'btn sm ghost', href: `#/spiel/${st.id}` }, 'Spiel öffnen'))));
+    const tabs = h('div', { class: 'dash-tabs', role: 'tablist' }, ...[['ueberblick', 'Überblick'], ['wuerfe', 'Würfe'], ['verlauf', 'Verlauf'], ['fuenfer', 'Fünfer']].map(([k, l]) =>
+      h('button', { type: 'button', role: 'tab', 'aria-selected': String(S.tab === k), onClick: () => { S.tab = k; render(); } }, l)));
+    const filters = h('div', { class: 'row' },
+      seg([[0, 'Gesamt'], ...Array.from({ length: nQ }, (_, i) => [i + 1, i < 4 ? `V${i + 1}` : `OT${i - 3 || ''}`])], S.q, (v) => { S.q = v; render(); }, 'Viertel wählen'),
+      seg([['shots', 'Würfe'], ['heat', 'Heatmap']], S.mode, (v) => { S.mode = v; render(); }, 'Ansicht wählen'));
 
     // ---------- Spielerliste ----------
     const players = st.players.slice().sort((a, b) => b.pts - a.pts || a.nr - b.nr);
@@ -210,10 +212,38 @@ export async function renderDashboard(root, session, gameId = null) {
         h('div', { class: 'sync-q' }, ...dbb.quarters.map((ok) => h('span', { class: ok ? 'on' : '' })))) : null,
       h('a', { class: 'btn', href: `#/spiel/${st.id}` }, 'Szenen im Video ansehen'));
 
-    host.append(head,
-      h('section', { class: 'dash-row r1' }, plist, board, overview),
-      h('section', { class: 'dash-row r2' }, distCard, flow, qCard),
-      h('section', { class: 'dash-row r3' }, lu, acts, dbbCard));
+    host.append(head, tabs);
+    if (S.tab === 'ueberblick') {
+      // Wenige große Zahlen, Viertel, beste Werfer, Stand des DBB-Abgleichs
+      const tile = (l, v, s) => h('div', { class: 'card kpi-tile' }, h('div', { class: 'small muted' }, l), h('div', { class: 'kv num' }, v), h('div', { class: 'small muted num' }, s));
+      const top = players.slice(0, 5), pmax = Math.max(1, ...top.map((p) => p.pts));
+      host.append(
+        h('section', { class: 'kpi-row' },
+          tile('Feldwurfquote', st.hasMisses ? pctTxt(fgm, st.shots.length) : String(fgm), st.hasMisses ? `${fgm}/${st.shots.length}` : 'Treffer'),
+          tile('Dreier', st.hasMisses ? `${m3}/${A3.length}` : String(m3), st.hasMisses ? pctTxt(m3, A3.length) : 'getroffen'),
+          tile('Freiwürfe', `${st.ft.m}/${st.ft.a}`, pctTxt(st.ft.m, st.ft.a)),
+          tile('Rebounds', st.hasExtended ? String(T.reb) : '–', st.hasExtended ? `Off ${T.oreb} · Def ${T.dreb}` : 'nicht erfasst'),
+          tile('Ballverluste', st.hasExtended ? String(T.tov) : '–', st.hasExtended ? '' : 'nicht erfasst')),
+        h('section', { class: 'dash-row r2' }, qCard,
+          h('div', { class: 'card' }, h('div', { class: 'row', style: { justifyContent: 'space-between' } }, h('h2', {}, 'Beste Werfer'), h('button', { type: 'button', class: 'btn sm ghost', onClick: () => { S.tab = 'wuerfe'; render(); } }, 'Alle ›')),
+            h('div', { class: 'src-list', style: { marginTop: '12px' } }, ...top.map((p) => h('div', {},
+              h('span', { class: 'pl-no' }, p.nr ?? '–'), h('span', { style: { flex: 1, minWidth: 0 } }, p.name || `#${p.nr}`),
+              h('div', { class: 'min-bar', style: { flex: 1.2 } }, h('span', { style: { width: `${(p.pts / pmax) * 100}%` } })), h('span', { class: 'num b', style: { width: '32px', textAlign: 'right' } }, String(p.pts))))))),
+        dbbLine());
+    } else if (S.tab === 'wuerfe') {
+      host.append(filters, h('section', { class: 'dash-row r1' }, plist, board), h('section', { class: 'dash-row r2' }, distCard, overview));
+    } else if (S.tab === 'verlauf') {
+      host.append(h('section', { class: 'dash-row r2' }, flow, acts));
+    } else {
+      host.append(h('section', { class: 'dash-row r2' }, lu, dbbCard));
+    }
+    function dbbLine() {
+      const d = st.dbb;
+      if (!d) return h('a', { class: 'card ez-link', href: `#/spiel/${st.id}` }, h('span', { class: 'pl-big' }, '📄'), h('div', { style: { flex: 1 } }, h('div', { class: 'b' }, 'DBB-Spielbericht'), h('div', { class: 'small muted' }, 'Noch nicht eingelesen – im Spiel unter „Spielbericht“.')), h('span', { class: 'small muted' }, 'Öffnen ›'));
+      return h('a', { class: 'card ez-link', href: `#/spiel/${st.id}` }, h('span', { class: 'pl-big' }, d.synced ? '✓' : '📄'),
+        h('div', { style: { flex: 1 } }, h('div', { class: 'b' }, `DBB-Abgleich · ${d.synced ? 'synchron' : d.report ? 'teilweise' : 'selbst gezählt'}`), h('div', { class: 'small muted' }, d.report ? `${d.baskets} Körbe${d.events ? ` · ${d.withTime} mit Videostelle` : ''}` : `${d.baskets} Körbe · ${d.withTime} Würfe mit Videostelle`)),
+        h('span', { class: 'small muted' }, 'Szenen ›'));
+    }
   }
 
   // Wurforte nachtragen (Halbfeld antippen)

@@ -32,6 +32,7 @@ export const MODE_BADGE = { kamera: 'Live gefilmt', video: 'Selbst gezählt', au
 export const modeOf = (g) => (MODES[g.progress?.mode] ? g.progress.mode : 'auto');
 export const playerKey = (name) => (name || 'Ich').trim().toLowerCase();
 export const playerHref = (name) => `#/spieler/${encodeURIComponent((name || 'Ich').trim())}`;
+export const trainingHref = (name) => `#/einzel/${encodeURIComponent((name || 'Ich').trim())}`;
 export const pct = (m, a) => (a ? Math.round((m / a) * 100) : 0);
 /** Anzeigename eines Spielers aus allen Schreibweisen: die häufigste, bei Gleichstand die mit Großbuchstaben. */
 export function canonicalName(names) {
@@ -217,7 +218,7 @@ export function gameCard(g, { onRemoved, compact = false, inProfile = false } = 
       steps),
     compact ? null : h('div', { class: 'gc-actions' },
       isWurf ? h('a', { class: 'btn sm', href: open }, '🏀 Weiter werfen') : md !== 'auto' ? h('a', { class: 'btn sm', href: open }, md === 'kamera' ? '🎥 Weiter filmen' : '✋ Weiter zählen') : h('a', { class: 'btn sm', href: open }, 'Öffnen'),
-      isWurf ? (inProfile ? null : h('a', { class: 'btn sm ghost', href: playerHref(g.heim) }, 'Spielerprofil')) : h('a', { class: 'btn sm ghost', href: `#/spiel/${g.id}` }, 'Auswertung'),
+      isWurf ? (inProfile ? null : h('a', { class: 'btn sm ghost', href: trainingHref(g.heim) }, 'Entwicklung')) : h('a', { class: 'btn sm ghost', href: `#/spiel/${g.id}` }, 'Auswertung'),
       md === 'auto' ? h('a', { class: 'btn sm ghost', href: `#/zaehlen/${g.id}` }, '✋ Selbst zählen') : null,
       h('span', { class: 'spacer', style: { flex: 1 } }), del));
   return card;
