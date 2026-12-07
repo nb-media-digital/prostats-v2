@@ -13,6 +13,7 @@ import { renderShots } from './views/shots.js';
 import { renderDashboard } from './views/dash.js';
 import { renderPlayers, renderPlayerPage } from './views/players.js';
 import { renderWuerfe, renderFuenfer, renderVideo, renderExport } from './views/sections.js';
+import { renderEinzel, renderEinzelPlayer } from './views/einzel.js';
 import { renderHelp } from './views/help.js';
 
 const app = document.getElementById('app');
@@ -50,7 +51,9 @@ async function route() {
       else if (location.hash.startsWith('#/willkommen')) view = await renderOnboarding(host, session);
       else if (m) view = await renderGame(host, m[1], session);
       else if (/^#\/team\b/.test(location.hash)) view = await renderTeamArea(host, session);
-      else if (/^#\/einzel\b/.test(location.hash)) { history.replaceState(null, '', `#/wuerfe${location.hash.slice('#/einzel'.length)}`); view = await renderWuerfe(host, session); }   // alte Adresse
+      else if (location.hash.startsWith('#/einzel/')) view = await renderEinzelPlayer(host, session, location.hash.slice('#/einzel/'.length).split('?')[0]);
+      else if (/^#\/einzel\b/.test(location.hash)) view = await renderEinzel(host, session);
+      else if (/^#\/wuerfe\b/.test(location.hash) && location.hash.includes('neu=wurf')) { history.replaceState(null, '', '#/einzel'); view = await renderEinzel(host, session); }
       else if (/^#\/wuerfe\b/.test(location.hash)) view = await renderWuerfe(host, session);
       else if (/^#\/fuenfer\b/.test(location.hash)) view = await renderFuenfer(host, session);
       else if (/^#\/video\b/.test(location.hash)) view = await renderVideo(host, session);
