@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS = {
   audio: true,
   clockWithVideo: true,   // Video-Modus: Uhr hält an, wenn das Video pausiert
   askPlayer: true,        // nach +1/+2/+3 kurz nach dem Spieler fragen (wenn ein Kader da ist)
+  askSpot: false,         // nach einem Wurf den Ort auf dem Halbfeld antippen (Wurfkarte)
 };
 
 /** Erweiterte Statistik: Kürzel -> Bezeichnung (wie im Play-by-Play) */

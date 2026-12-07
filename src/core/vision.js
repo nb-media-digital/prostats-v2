@@ -11,6 +11,7 @@ export const MODELS = {
   ball: { url: `${GCS}object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite`, sha: 'Ula++jzRzw/UsbIWF63X/R/wqXyb+wE8WmhZVyCFrut3azX49iYMp5pkfv7Or/1z', mb: 7.3 },
   ballGenau: { url: `${GCS}object_detector/efficientdet_lite2/float16/1/efficientdet_lite2.tflite`, sha: 'v+MyITdZNbCm39ZzXThqwbOa90EY68LRQ724JY2S5buCoRipoODg3lGOoaV2Ma6L', mb: 12.1 },
   pose: { url: `${GCS}pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task`, sha: '3Wk9dvRYo36b3Nc9xVjKamb4wCKt9FwiPjcHKfrvyJL/jXoGs+uRLnii6yjWLKul', mb: 5.8 },
+  poseGenau: { url: `${GCS}pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task`, sha: 'rCbh7FQOlfPSNaUIFE+77OZnvdP73KwV1c87AAxFvDCc/IwQVjeYcH/5AwdbX7Vw', mb: 9.4 },
 };
 const CACHE = 'ps2-models-v3';
 
@@ -54,7 +55,7 @@ async function make(create, opts) {
  * Ball-Erkennung + Skelett laden. onStep(text) meldet den Fortschritt.
  * Rückgabe: { ball(source) → [{x,y,w,h,score}] in Pixeln der Quelle, pose(source, ms) → 33 Punkte {x,y,v} (0..1) | null, close() }
  */
-export async function loadVision({ genau = false, mitSkelett = true, onStep = () => {} } = {}) {
+export async function loadVision({ genau = false, mitSkelett = true, skelettGenau = false, onStep = () => {} } = {}) {
   onStep('KI-Bibliothek laden …');
   const { mp, files } = await loadLibrary();
   const bm = genau ? MODELS.ballGenau : MODELS.ball;
@@ -66,8 +67,9 @@ export async function loadVision({ genau = false, mitSkelett = true, onStep = ()
   });
   let poser = null;
   if (mitSkelett) {
-    onStep(`Skelett-Erkennung laden (${MODELS.pose.mb} MB) …`);
-    const poseBuf = await loadModel(MODELS.pose);
+    const pm = skelettGenau ? MODELS.poseGenau : MODELS.pose;
+    onStep(`Skelett-Erkennung laden (${pm.mb} MB) …`);
+    const poseBuf = await loadModel(pm);
     poser = await make((o) => mp.PoseLandmarker.createFromOptions(files, o), {
       baseOptions: { modelAssetBuffer: poseBuf },
       runningMode: 'VIDEO', numPoses: 1, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,

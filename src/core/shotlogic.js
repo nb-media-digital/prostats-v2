@@ -88,7 +88,14 @@ export const DEFAULTS = {
   needRise: 1.5,       // Ball muss in diesen Sekunden vor dem Scharfschalten unterhalb der Ringebene gewesen sein (kommt aus den Händen) …
   minSpeed: 1.5,       // … oder mindestens so viele Ringbreiten pro Sekunde fliegen
   armScore: 0.4,       // Mindest-Sicherheit der Ball-Erkennung, um einen Wurf zu starten
+  netDepth: 0.9,       // Netz reicht so viele Ringbreiten unter den Ring
+  netHalf: 0.45,       // halbe Netzbreite (in Ringbreiten) für „Ball im Netz“
+  topEdge: 0.07,       // Anteil der Bildhöhe: oberer Rand (Ball fliegt oben raus)
+  netSpike: 2.6,       // Netz-Bewegung: so viel mal stärker als normal = Netz bewegt sich
+  airball: 2.6,        // Sekunden nach dem Abwurf ohne Ring-Nähe → Airball
 };
+
+const RIM_M = 0.46;    // Ringdurchmesser (außen, Meter) – für Höhen in Metern
 
 export class ShotTracker {
   constructor(rim, opts = {}) {
@@ -96,15 +103,36 @@ export class ShotTracker {
     this.setRim(rim);
     this.trail = [];        // [{t,x,y}] letzte Sekunden
     this.poses = [];        // [{t, lm (Pixel)}]
+    this.frameH = null;
+    this.netBase = null; this.netLog = [];
     this.reset();
   }
   setRim(rim) { this.rim = rim ? { cx: rim.cx, cy: rim.cy, w: Math.max(4, rim.w) } : null; }
+  /** Bildhöhe (für „Ball fliegt oben aus dem Bild“). */
+  setFrame(w, h) { this.frameH = h || null; }
   reset() {
-    this.phase = 'idle';    // idle | armed | crossed
-    this.armT = null; this.cross = null; this.cooldownUntil = -Infinity; this.lastSeen = null;
+    this.phase = 'idle';    // idle | flight (abgeworfen, noch nicht am Ring) | armed (über/am Ring) | crossed
+    this.armT = null; this.relT = null; this.cross = null; this.cooldownUntil ??= -Infinity; this.lastSeen = null;
+    this.offTop = false; this.near = false; this.bounced = false; this.firstCross = null; this.minY = null;
   }
   /** Zustand fürs Overlay. */
-  get state() { return { phase: this.phase, cross: this.cross, trail: this.trail }; }
+  get state() { return { phase: this.phase, cross: this.cross, trail: this.trail, net: this.netLog.at(-1) || null }; }
+
+  /**
+   * Netz-Bewegung je Bild (mittlere Helligkeitsänderung im Netz-Bereich, 0..255).
+   * Ein Treffer bewegt das Netz deutlich länger und stärker als Rauschen – das hilft, wenn der Ball im Netz verdeckt ist.
+   */
+  net(t, v) {
+    if (!Number.isFinite(v)) return;
+    const quiet = this.phase === 'idle' && t >= this.cooldownUntil;
+    if (this.netBase === null) this.netBase = v;
+    else if (quiet) this.netBase = this.netBase * 0.95 + v * 0.05;
+    const spike = v > this.netBase * this.o.netSpike + 3;
+    this.netLog.push({ t, v, spike });
+    while (this.netLog.length && t - this.netLog[0].t > 3) this.netLog.shift();
+  }
+  /** Hat sich das Netz seit t0 klar bewegt? (mind. 2 Bilder über der Schwelle) */
+  netMoved(t0) { return this.netLog.filter((n) => n.t >= t0 && n.spike).length >= 2; }
 
   last() {
     const n = this.trail.length;
@@ -118,9 +146,31 @@ export class ShotTracker {
     return { ...a, vx: (a.x - b.x) / dt, vy: (a.y - b.y) / dt };
   }
 
+  /** Ball verlässt gerade die Hände nach oben (Skelett + Ball)? */
+  released(t) {
+    if (this.poses.length < 2 || this.trail.length < 3) return false;
+    const l = this.last();
+    if (!l || l.vy > -this.o.minSpeed * (this.rim?.w || 40)) return false;   // muss nach oben fliegen
+    const ps = this.poses[this.poses.length - 1];
+    const lm = ps.lm;
+    const wr = [lm[POSE.lWrist], lm[POSE.rWrist]].filter((p) => p && (p.v ?? 1) > 0.3);
+    const sh = [lm[POSE.lShoulder], lm[POSE.rShoulder]].filter((p) => p && (p.v ?? 1) > 0.3);
+    if (!wr.length || !sh.length) return false;
+    const shY = Math.min(...sh.map((p) => p.y));
+    const nearHand = (p) => wr.some((w) => Math.hypot(p.x - w.x, p.y - w.y) < Math.max(3 * (p.r || 10), 30));
+    // vor kurzem (0.1–0.6 s) in der Hand, jetzt über Schulterhöhe und weg von der Hand
+    const before = this.trail.filter((p) => t - p.t > 0.05 && t - p.t < 0.6);
+    return before.some(nearHand) && l.y < shY && !nearHand(l);
+  }
+
+  inNet(b) {
+    const { cx, cy, w } = this.rim;
+    return Math.abs(b.x - cx) <= this.o.netHalf * w && b.y > cy + 0.1 * w && b.y < cy + this.o.netDepth * w;
+  }
+
   /**
    * Ein Bild verarbeiten. ball: {x,y,r} | null. pose: 33 Punkte in Pixeln {x,y,v} | null.
-   * Rückgabe: null oder { made, conf: 'sicher'|'unsicher', t, tStart, form }.
+   * Rückgabe: null oder { made, conf: 'sicher'|'unsicher', t, tStart, form, kind, side, entry, apex }.
    */
   update(t, ball, pose = null) {
     if (pose) { this.poses.push({ t, lm: pose }); while (this.poses.length && t - this.poses[0].t > 3) this.poses.shift(); }
@@ -129,32 +179,83 @@ export class ShotTracker {
     if (!this.rim) return null;
     const { cx, cy, w } = this.rim, o = this.o;
     const n = this.trail.length;
+    const H = this.frameH;
+    if (ball && this.phase !== 'idle') this.minY = this.minY === null ? ball.y : Math.min(this.minY, ball.y);
+    const atTop = (b) => H && b.y < H * o.topEdge;
 
     if (this.phase === 'idle') {
       if (!ball || t < this.cooldownUntil) return null;
+      // a) Abwurf aus den Händen (Skelett): Wurf beginnt, auch wenn der Ball den Ring noch nicht erreicht hat
+      if (pose && (ball.score ?? 1) >= o.armScore * 0.75 && this.released(t)) {
+        this.phase = 'flight'; this.relT = t; this.armT = t; this.minY = ball.y;
+        return null;
+      }
+      const l = this.last();
+      // b) Ball fliegt nahe dem Korb oben aus dem Bild (Kamera tief, Ring weit oben im Bild)
+      if (atTop(ball) && l && l.vy < 0 && Math.abs(ball.x - cx) < o.armSide * w && this.trail.some((p) => t - p.t <= o.needRise && p.y > cy)) {
+        this.phase = 'armed'; this.armT = t; this.offTop = true; this.minY = ball.y;
+        return null;
+      }
       const high = ball.y < cy - o.armAbove * w && Math.abs(ball.x - cx) < o.armSide * w;
       if (!high) return null;
       // Kommt der Ball von unten (aus den Händen)? Sonst z. B. Ball, der nur oben im Bild liegt/rollt.
       const cameUp = this.trail.some((p) => t - p.t <= o.needRise && p.y > cy - 0.1 * w);
       // oder: Ball fliegt (bewegt sich deutlich) – z. B. wenn nur der Ausschnitt um den Korb beobachtet wird
-      const l = this.last();
       const recent = this.trail.filter((p) => t - p.t <= 0.3).length;
       const moving = l && recent >= 3 && Math.hypot(l.vx, l.vy) > o.minSpeed * w;
       if (!cameUp && !moving) return null;
       if ((ball.score ?? 1) < o.armScore) return null;   // nur ein sicher erkannter Ball startet einen Wurf
-      this.phase = 'armed'; this.armT = t; this.cross = null;
+      this.phase = 'armed'; this.armT = t; this.cross = null; this.minY = ball.y;
       return null;
     }
 
     // Wurf läuft
-    if (t - this.armT > o.maxFlight) { this.reset(); return null; }
+    if (t - this.armT > o.maxFlight) {
+      // nach dem Abwurf nie am Ring angekommen → Airball, sonst abbrechen
+      if (this.relT !== null && !this.near) return this.decide(false, 'unsicher', t, 'airball');
+      if (this.offTop) return this.decide(this.netMoved(this.armT), 'unsicher', t, this.netMoved(this.armT) ? 'ring' : 'vorbei');
+      this.reset(); return null;
+    }
+
+    if (this.phase === 'flight') {
+      if (!ball) {
+        if (this.lastSeen !== null && t - this.lastSeen > o.lostMiss && !this.offTop) { this.reset(); return null; }   // Ball weg ohne Ring-Nähe: kein Wurf zählen
+        return null;
+      }
+      const l = this.last();
+      if (atTop(ball) && l && l.vy < 0) { this.phase = 'armed'; this.offTop = true; return null; }
+      if (ball.y < cy - o.armAbove * w && Math.abs(ball.x - cx) < o.armSide * w) { this.phase = 'armed'; this.near = true; return null; }
+      if (this.inNet(ball)) return this.decide(true, 'unsicher', t, 'ring');
+      // fällt wieder unter Ringhöhe, ohne in Ring-Nähe gewesen zu sein → Airball
+      if (t - this.relT > 0.35 && l && l.vy > 0 && ball.y > cy + 0.5 * w && Math.abs(ball.x - cx) > 1.2 * w) return this.decide(false, 'sicher', t, 'airball');
+      if (t - this.relT > o.airball) return this.decide(false, 'unsicher', t, 'airball');
+      return null;
+    }
 
     if (this.phase === 'armed') {
       if (!ball) {
-        if (t - this.lastSeen > o.lostMiss) return this.decide(false, 'unsicher', t);
+        const lost = t - this.lastSeen;
+        // Ball oben aus dem Bild: weiter warten, bis er wieder auftaucht
+        if (this.offTop && lost <= o.maxFlight) return null;
+        // Ball am Ring verschwunden, Netz bewegt sich → Treffer (Netz verdeckt den Ball)
+        if (this.near && lost > 0.25 && this.netMoved(this.lastSeen - 0.1)) return this.decide(true, 'unsicher', t, 'ring');
+        if (lost > o.lostMiss) return this.decide(false, 'unsicher', t, this.bounced ? 'ring-raus' : 'vorbei');
         return null;
       }
+      if (Math.abs(ball.x - cx) < 1.6 * w && ball.y > cy - 2.5 * w && ball.y < cy + 0.5 * w) this.near = true;
+      if (atTop(ball)) this.offTop = true;
+      else if (this.offTop && ball.y > H * 0.15) this.offTop = false;
       const prev = n >= 2 ? this.trail[n - 2] : null;
+      // Ball im Netz, kurz vorher über dem Ring (oder oben raus) → Treffer, auch wenn die Kreuzung nicht zu sehen war (schneller Ball)
+      if (this.inNet(ball) && prev && (prev.y < cy || (prev.t < ball.t - 0.15 && this.near)) && (!this.last() || this.last().vy >= 0)) {
+        const k = prev.y < cy ? (cy - prev.y) / (ball.y - prev.y || 1e-6) : 0.5;
+        const xc = prev.x + (ball.x - prev.x) * Math.max(0, Math.min(1, k));
+        if (Math.abs(xc - cx) / w <= o.inside + 0.15) {
+          this.cross = { t, x: xc, inside: true, dist: Math.abs(xc - cx) / w, gap: ball.t - prev.t > 0.15 };
+          this.firstCross ||= this.cross;
+          return this.decide(true, this.cross.gap ? 'unsicher' : 'sicher', t);
+        }
+      }
       if (prev && prev.y < cy && ball.y >= cy) {
         // Kreuzung der Ringebene nach unten: x an der Stelle y = cy
         let xc, gap = ball.t - prev.t > 0.15;
@@ -169,6 +270,7 @@ export class ShotTracker {
         const dist = Math.abs(xc - cx) / w;
         this.phase = 'crossed';
         this.cross = { t, x: xc, inside: dist <= o.inside, dist, gap };
+        this.firstCross ||= this.cross;
       }
       return null;
     }
@@ -178,26 +280,52 @@ export class ShotTracker {
     if (ball) {
       if (ball.y < cy - o.bounceUp * w && Math.abs(ball.x - cx) < o.armSide * w) {
         // wieder über dem Ring: abgeprallt, Wurf läuft weiter
-        this.phase = 'armed'; this.cross = null;
+        this.phase = 'armed'; this.cross = null; this.bounced = true;
         return null;
       }
       if (c.inside && ball.y > cy + o.confirmBelow * w && Math.abs(ball.x - cx) < 1.1 * w) return this.decide(true, c.gap ? 'unsicher' : 'sicher', t);
       if (c.inside && ball.y > cy + o.confirmBelow * w && Math.abs(ball.x - cx) >= 1.5 * w) return this.decide(false, 'unsicher', t);   // fällt weit neben dem Korb runter
+      if (!c.inside && this.inNet(ball) && this.netMoved(c.t - 0.1)) return this.decide(true, 'unsicher', t);   // knapp außen gemessen, aber im Netz
       if (!c.inside && t - c.t > o.settle) return this.decide(false, c.gap ? 'unsicher' : 'sicher', t);
       if (c.inside && t - c.t > o.settle) return this.decide(true, 'unsicher', t);
       return null;
     }
-    // Ball nach dem Kreuzen weg (Netz verdeckt ihn oft)
-    if (t - c.t > o.settle) return this.decide(c.inside, c.inside ? (c.dist < 0.35 && !c.gap ? 'sicher' : 'unsicher') : (c.gap ? 'unsicher' : 'sicher'), t);
+    // Ball nach dem Kreuzen weg (Netz verdeckt ihn oft) – Netz-Bewegung hilft bei der Entscheidung
+    if (t - c.t > o.settle) {
+      const moved = this.netMoved(c.t - 0.1);
+      if (c.inside) return this.decide(true, (c.dist < 0.35 && !c.gap) || moved ? 'sicher' : 'unsicher', t);
+      if (moved && c.dist < o.inside + 0.25) return this.decide(true, 'unsicher', t);
+      return this.decide(false, c.gap ? 'unsicher' : 'sicher', t);
+    }
     return null;
   }
 
-  decide(made, conf, t) {
+  decide(made, conf, t, kind = null) {
     const tStart = this.armT;
-    const form = this.form(tStart);
+    const form = this.form(this.relT ?? tStart);
+    const c = this.firstCross || this.cross;
+    const { cx, cy, w } = this.rim;
+    // Wie war der Wurf? Swish (ohne Ring, mittig, Netz bewegt), Ring rein/raus, links/rechts vorbei, Airball
+    if (!kind) {
+      if (made) kind = !this.bounced && c && c.dist < 0.3 ? 'swish' : 'ring';
+      else kind = this.bounced ? 'ring-raus' : 'vorbei';
+    }
+    const side = !made && c && kind !== 'airball' ? (c.x < cx ? 'links' : 'rechts') : null;
+    // Eintrittswinkel: Bahn kurz vor der Ringebene (nur sinnvoll, wenn die Kamera eher seitlich steht)
+    let entry = null;
+    if (c) {
+      const pre = this.trail.filter((p) => p.t < c.t && c.t - p.t <= 0.25 && p.y < cy);
+      if (pre.length >= 2) {
+        const a = pre[0], z = pre[pre.length - 1];
+        const dx = Math.abs(z.x - a.x), dy = z.y - a.y;
+        if (dy > 0) entry = Math.round((Math.atan2(dy, Math.max(1e-6, dx)) * 180) / Math.PI);
+      }
+    }
+    // Scheitel über dem Ring in Metern (nur wenn sichtbar)
+    const apex = this.minY !== null && !this.offTop && this.minY < cy ? Math.round(((cy - this.minY) / w) * RIM_M * 10) / 10 : null;
     this.reset();
     this.cooldownUntil = t + this.o.cooldown;
-    return { made, conf, t, tStart, form };
+    return { made, conf, t, tStart, form, kind, side, entry, apex };
   }
 
   /** Abwurf finden und Wurfform messen: Ellbogen beim Abwurf, tiefste Kniebeuge davor, Abwurfwinkel des Balls, Standort. */
@@ -261,6 +389,9 @@ export function summarize(shots) {
   const avg = (list, k) => { const v = list.map((s) => s.form?.[k]).filter((x) => typeof x === 'number'); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
   const hits = shots.filter((s) => s.made), misses = shots.filter((s) => !s.made);
   const form = {};
-  for (const k of ['elbow', 'knee', 'angle']) form[k] = { treffer: avg(hits, k), fehl: avg(misses, k), alle: avg(shots, k) };
-  return { att, made, pct: att ? Math.round((made / att) * 100) : 0, streak, best, zones, form };
+  for (const k of ['elbow', 'knee', 'angle', 'entry']) form[k] = { treffer: avg(hits, k), fehl: avg(misses, k), alle: avg(shots, k) };
+  if (form.entry.alle === null) delete form.entry;
+  const kinds = {};
+  for (const s of shots) if (s.kind) kinds[s.kind] = (kinds[s.kind] || 0) + 1;
+  return { att, made, pct: att ? Math.round((made / att) * 100) : 0, streak, best, zones, form, kinds };
 }
