@@ -52,12 +52,14 @@ Drei Grundsätze gelten für jede Funktion:
 | **Verein & Voreinstellungen** | Verein → Mannschaften (Jahrgang, Liga) → Kader mit fester Nummer; Hallen mit Anzeigetafel, Spielfeld, Kamera; Gegner frei oder mit gemerktem Kader. Neues Spiel übernimmt alles, Spielbericht wird über die Nummer mit dem Kader abgeglichen | 🟡 | Logik-Tests (`club.test.mjs`), lokal im Browser (Handy + PC) |
 | **Mannschaften & Kader** | Spieler nach jedem Korb antippen, erweiterte Statistik | 🟡 | Logik-Tests, im Browser |
 | **Fernbedienung** | Zweites Handy steuert den Spielstand (QR-Code, ohne Login) | 🟡 | Im Browser mit zwei Fenstern |
-| **Wurftraining mit KI** | Handy aufs Stativ: Ball-Erkennung zählt Treffer/Fehlwurf, Skelett misst die Wurfform | 🟡 | Unit-Tests, zwei künstliche Testvideos: 48/48 Würfe richtig, im Browser 6/6. **In der Halle noch nicht getestet** |
+| **Wurftraining mit KI** | Handy aufs Stativ, Ring mit Lupe setzen (oder automatisch suchen): Abwurf über das Skelett, Ball auch oben aus dem Bild, Treffer über Ringebene, Ball im Netz oder Netz-Bewegung; Wurfart (Swish/Ring/vorbei/Airball), Eintrittswinkel, Entfernung, Wurfform | 🟡 | Unit-Tests mit künstlichen Bahnen (`shots`, `shots2`, `rimfind`, `shotgeo`), Ring-Setzen an einem Hallen-Standbild. Erster Hallentest (07.12., alte Version) scheiterte am falsch gesetzten Ring → neu gebaut, **neuer Hallentest steht aus** |
 | Login & Cloud-Speicher | Supabase, jeder sieht nur seine eigenen Spiele | ✅ | Zugriff von außen geprüft |
 | Spieler-/Objekt-Tracking | Spieler im Video verfolgen | ⏳ | Entscheidung offen, siehe [5.](#5-offene-entscheidungen) |
-| Wurfkarte (Shot Chart) im Wurftraining | Wurfposition auf dem Halbfeld | ⏳ | Standort der Füße wird schon gespeichert |
-| **Struktur Start / Team / Einzelspieler** | Zwei getrennte Bereiche, Navigation, Spiele nach Mannschaft, Trainings nach Spieler, Spielerprofil, Hilfe, Einführung | 🟡 | Im Browser (Handy- und PC-Größe) mit Beispieldaten |
-| Dashboard-Design | Neue Übersicht + Spielerseite nach Design-Vorlage | ⏳ | Vorlage liegt als Design-Entwurf vor; das Spielerprofil ist ein erster Schritt |
+| **Übersicht (Spielanalyse)** | Wie im Design-Template: Spielerliste, Taktikboard mit Würfen/Heatmap, Kennzahlen, Wurfverteilung, Spielverlauf, Viertel, Fünfer, letzte Aktionen, DBB-Abgleich | 🟡 | Lokal mit Beispieldaten (Handy + PC), `gamestats.test.mjs` |
+| **Spieler-Dashboard** | Saison/letztes Spiel, 7 Kennzahlen, Wurfkarte, Zonen vs. Team, Punkte pro Spiel, Woher die Punkte, Spielerkarte als PNG | 🟡 | Lokal mit Beispieldaten |
+| **Würfe, Fünfer, Video, Export** | Wurfkarte aller Spiele, beste Aufstellungen + Spieler-Einfluss, Szenen je Spiel, CSV/JSON | 🟡 | Lokal mit Beispieldaten |
+| Wurfkarte (Shot Chart) im Wurftraining | Wurfposition auf dem Halbfeld | ⏳ | Entfernung je Wurf gibt es schon, Richtung fehlt noch |
+| **Seitenrahmen & Aussehen** | Kopfzeile mit Suche, Mannschaft, Saison, Hinweisen; Icon-Leiste links (PC) bzw. unten (Handy); neutrale Farben ohne Grün | 🟡 | Im Browser (Handy- und PC-Größe) mit Beispieldaten |
 
 ---
 
@@ -65,19 +67,22 @@ Drei Grundsätze gelten für jede Funktion:
 
 ### Aufbau der App (für neue Nutzer)
 
-Die App hat **zwei getrennte Bereiche** und eine Navigation (am Handy unten, am PC oben): **Start · Team · Einzelspieler · Hilfe**.
+Navigation wie im Design-Template: am PC/Tablet eine Icon-Leiste links, am Handy unten (Übersicht, Spiele, Spieler, Würfe, „Mehr“). Oben: Suche über Spieler, Spiele und Gegner, Mannschaft wählen (gilt für Übersicht, Spieler, Würfe, Fünfer), Saison, Hinweise zu offenen Schritten, Nutzer-Menü. Farben neutral (Grautöne, Weiß als Akzent).
 
 | Seite | Adresse | Was dort ist |
 |---|---|---|
-| 👋 **Willkommen** | `#/willkommen` | Onboarding beim ersten Start (später über Hilfe erneut) |
-| 🏠 **Start** | `#/` | Einführung beim ersten Besuch, die zwei Bereiche mit Kennzahlen, zuletzt bearbeitet, „Wo liegt was?“ |
-| 👥 **Team** | `#/team` | Neues Spiel (3 Wege, je mit „Du brauchst …“), Mannschaften, **alle Spiele gruppiert nach Mannschaft** mit Suche und Filter |
-| 🛡️ **Verein** | `#/verein` | Verein, Mannschaften (Jahrgang, Liga, Kader mit fester Nummer), Hallen (Anzeigetafel, Spielfeld, Kamera), Gegner (frei / Kader merken). `#/teams` leitet hierher |
-| 👤 **Einzelspieler** | `#/einzel` | Neues Training (Wurftraining), **alle Spieler** mit Quote und Mini-Verlauf, letzte Trainings |
-| 👤 Spielerprofil | `#/spieler/<name>` | Quote gesamt, Entwicklung je Training, Quote je Position, Wurfform Treffer vs. Fehlwurf, alle Trainings, „Neues Training für …“ |
-| ❓ **Hilfe** | `#/hilfe` | Alle Wege mit „Du brauchst / Ergebnis“, wo die Daten liegen, Tipps, häufige Fragen |
+| 👋 **Willkommen** | `#/willkommen` | Onboarding beim ersten Start (später über das Nutzer-Menü erneut) |
+| **Übersicht** | `#/`, `#/uebersicht/<id>` | Spielanalyse des letzten oder gewählten Spiels: Viertel/Ansicht wählen, Spielerliste, Taktikboard (Würfe/Heatmap, Spielerkarte), Spielübersicht (FG, Dreier, Rebounds, Ballverluste, eFG, Freiwürfe), Wurfverteilung, Punkte im Spielverlauf, Punkte pro Viertel, beste Aufstellungen, letzte Aktionen, DBB-Abgleich, Wurforte eintragen |
+| **Spiele** | `#/team` | Neues Spiel (3 Wege), Mannschaften, alle Spiele nach Mannschaft mit Suche und Filter |
+| **Spieler** | `#/spieler`, `#/spieler/<name>` | Kader mit fester Nummer; Spieler-Dashboard (Saison/letztes Spiel, Kennzahlen, Wurfkarte, Zonen vs. Team, Punkte pro Spiel, Woher die Punkte, Spielerkarte als PNG) und sein Wurftraining |
+| **Würfe** | `#/wuerfe` (alt `#/einzel`) | Wurfkarte/Heatmap aus allen Spielen mit Filtern, Zonen, offene Wurforte; Wurftraining mit KI |
+| **Fünfer** | `#/fuenfer` | Beste Aufstellungen der Saison oder je Spiel, Spieler-Einfluss (+/– auf 40 Min) |
+| **Video** | `#/video` | Alle Spiele mit Videodatei und Anzahl Szenen |
+| **Export** | `#/export` | Saison-Statistik, Spiele, alle Würfe (CSV), Sicherung (JSON) |
+| 🛡️ **Verein** | `#/verein` | Verein, Mannschaften mit Kader-Tabelle (Verknüpft: Bericht/Video), Hallen, Gegner. `#/teams` leitet hierher |
+| ❓ **Hilfe** | `#/hilfe` | Alle Bereiche, Wege mit „Du brauchst / Ergebnis“, Wurftraining-Anleitung, Daten, häufige Fragen |
 
-**Ordnung der gespeicherten Daten:** Team-Spiele stehen unter Team, gruppiert nach der eigenen Mannschaft (die Seite, die unter „Mannschaften“ angelegt ist, sonst Heim). Trainings stehen unter Einzelspieler, gruppiert nach Spieler (Name ohne Unterschied bei Groß-/Kleinschreibung). Technisch liegt beides in derselben Tabelle `games`; der Bereich ergibt sich aus dem Modus (`store.areaOf`).
+**Ordnung der gespeicherten Daten:** Team-Spiele stehen unter Team, gruppiert nach der eigenen Mannschaft (die Seite, die unter „Mannschaften“ angelegt ist, sonst Heim). Trainings stehen unter Würfe und beim Spieler, gruppiert nach Spieler (Name ohne Unterschied bei Groß-/Kleinschreibung). Technisch liegt beides in derselben Tabelle `games`; der Bereich ergibt sich aus dem Modus (`store.areaOf`).
 
 Aus einem Spiel geht „Zurück“ in den Team-Bereich, aus einem Wurftraining ins Spielerprofil.
 
@@ -103,13 +108,18 @@ Nachbau einer Mitzähl-App im Stil von ScoreCastPro. Vollbild-Kamera, Spielstand
 
 Wie 2.2, nur mit einem fertigen Video vom Gerät statt der Kamera. Spulen, Tempo, jede Aktion bekommt die Videozeit.
 
-### 2.4 🏀 Wurftraining mit KI (`#/wurf/<id>`, Handy) – Bereich Einzelspieler
+### 2.4 🏀 Wurftraining mit KI (`#/wurf/<id>`, Handy) – Bereich Würfe
 
-Handy aufs Stativ (Korb und Werfer im Bild), einmal auf den Ring tippen (Breite per Regler), werfen. Kamera oder Video vom Gerät.
+Handy auf ca. 1–1,5 m Höhe aufs Stativ (Korb und Werfer von Kopf bis Fuß im Bild, über dem Ring etwas Platz), Ring setzen, werfen. Kamera oder Video vom Gerät.
+
+- **Ring setzen:** linken, dann rechten Ringrand antippen – Halten zeigt eine **Lupe** (3-fach). Die App schärft über das Bild nach (`rimfind.js`: Ellipse mit Ring-Farbe rundherum, Umgebung nicht, Netz-Maschen darunter). Ellipsenhöhe per Regler (Ring von unten/oben gesehen). **„Automatisch suchen“** übernimmt nur sichere Funde. Der **Netz-Rahmen** (gestrichelt) zeigt, wo die App das Netz beobachtet. **Ring folgt der Kamera** über das Bildmuster rund um den Ring.
+- **Wurf erkennen** (`shotlogic.js`): Abwurf über das Skelett (Ball war in der Hand, fliegt jetzt über Schulterhöhe nach oben) oder Ball fliegt hoch über den Ring; Ball darf **oben aus dem Bild** fliegen; Dribbeln zählt nicht.
+- **Treffer erkennen:** Kreuzung der Ringebene im Ring, **Ball im Netz** kurz nach „über dem Ring“ (auch bei wenigen Bildern/s) oder **Netz bewegt sich** (Helligkeitsänderung im Netz-Rahmen, gegen das eigene Grundrauschen), während der Ball verdeckt ist. Fehlwurf, Ring raus, links/rechts vorbei, **Airball** (Abwurf, aber nie am Ring).
+- **Je Wurf:** Art (Swish, Ring rein, Ring raus, vorbei, Airball), Eintrittswinkel, Scheitelhöhe über dem Ring, **Entfernung** (`shotgeo.js`: Ring 0,46 m und Körpergröße → Abstand zur Kamera, Richtung aus dem Bild, Ring 3,05 m hoch → Abstand am Boden; Neigung des Handys aus der Ellipsenform). Position „Auto“ ordnet nach der Entfernung.
 
 - **Ball-Erkennung doppelt:** MediaPipe EfficientDet (KI, Klasse „sports ball“) *und* klassisch über Bewegung + Ballfarbe im Ausschnitt um den Korb, mit Ausgleich für ein leicht wackelndes Stativ. Das KI-Modell allein fand im Test den Ball kaum – die zweite Erkennung trägt.
 - **Treffer oder Fehlwurf** entscheidet die Stelle, an der der Ball die Ringebene fallend kreuzt. Abpraller von Ring/Brett werden abgewartet; bei kurzen Lücken wird die Flugkurve weitergerechnet (dann als „unsicher“ markiert).
-- **Skelett** (33 Körperpunkte, MediaPipe Pose) wird eingeblendet. Je Wurf: Ellbogen beim Abwurf, tiefste Kniebeuge, Abwurfwinkel, Standort der Füße. Die Auswertung stellt **Treffer und Fehlwürfe gegenüber** – der Unterschied zeigt den Fehler.
+- **Skelett** (33 Körperpunkte, MediaPipe Pose lite, optional „genauer“ = full) wird geglättet eingeblendet. Je Wurf: Ellbogen beim Abwurf, tiefste Kniebeuge, Abwurfwinkel, Standort der Füße. Die Auswertung stellt **Treffer und Fehlwürfe gegenüber** – der Unterschied zeigt den Fehler.
 - Quote, beste Serie, letzte 10 Würfe, **Positionen** (Frei, Korbleger, Freiwurf, Mitteldistanz, Ecken, Dreier) mit Quote je Position, Ton/Vibration.
 - **Die KI schlägt vor, du bestätigst:** ✓/✗ von Hand, Rückgängig, jeden Wurf umdrehen oder löschen, ▶ springt im Video zum Wurf.
 - Aufnahme mit eingebranntem Skelett, Ballbahn und Zähler. CSV-Export.
@@ -165,9 +175,7 @@ ProStats wird zur Basketball-Analyse-App für Amateurvereine: Video rein, Statis
 
 ### Danach (mittelfristig)
 
-- **Wurfkarte im Wurftraining:** Standort der Füße (schon gespeichert) über eine einmalige Feld-Kalibrierung auf ein Halbfeld abbilden; Quote nach Zonen.
-- **Spieler-Einfluss & beste Fünfer:** aus vorhandenen Boxscores Plus/Minus, Effizienz pro Minute und die besten Aufstellungen berechnen.
-- **Dashboard-Design einbauen:** Übersicht (Spielstand, Spieler, Viertel-Filter) und Spielerseite nach dem Design-Entwurf.
+- **Wurfkarte im Wurftraining:** Entfernung gibt es schon; Richtung aus dem Skelett ergänzen → Punkt auf dem Halbfeld.
 - **Trainer-Zusammenfassung:** „3 Stärken, 3 Baustellen, die passenden Clips für Dienstag“ – zunächst mit festen Regeln aus der Statistik, ohne KI-Schlüssel.
 - **Saison-Statistik** über alle Spiele, Export als PDF/Excel.
 - **Video-Werkzeug für Trainer:** in Szenen zeichnen (Laufwege, Positionen).
@@ -204,7 +212,7 @@ Statische Web-App aus ES-Modulen, **ohne Build-Schritt und ohne `npm install`**.
 ```
 index.html, styles.css        Oberfläche (eine Seite, Router über #/…)
 _headers                      Sicherheits-Header und CSP für Cloudflare Pages
-src/main.js                   Router: #/ Start · #/team · #/teams · #/einzel · #/spieler/<name> · #/hilfe
+src/main.js                   Router: #/ Übersicht · #/uebersicht/<id> · #/team · #/spieler(/<name>) · #/wuerfe · #/fuenfer · #/video · #/export · #/verein · #/gegner/<id> · #/willkommen · #/hilfe
                               #/spiel/<id> Auswertung · #/live|zaehlen/<id> Mitzählen · #/wurf/<id> Wurftraining
                               #/fern/<id>/<code> Fernbedienung (ohne Login)
 src/config.js                 Supabase-URL + Publishable Key (dürfen öffentlich sein)
@@ -228,16 +236,23 @@ src/core/   (Logik ohne Oberfläche, mit node testbar)
   club.js                     Verein: Namen, Kader-Abgleich über die Nummer, Tafel aus der Halle, Spiel-Vorbelegung
   board-draw.js               Spielstand-Einblendung (Vorschau und Aufnahme, 3 Vorlagen)
   vision.js                   MediaPipe: Ball-Erkennung + Skelett (Modelle mit Prüfsumme)
-  shotlogic.js                Wurf-Erkennung aus der Ballbahn, Wurfform, Zusammenfassung
+  shotlogic.js                Wurf-Erkennung (Abwurf, Ringebene, Ball im Netz, Netz-Bewegung, Airball), Wurfart, Wurfform, Zusammenfassung
+  rimfind.js                  Ring + Netz im Bild finden, Netz-Bewegung messen, Ring über Bildmuster verfolgen
+  shotgeo.js                  Entfernung Werfer–Korb aus Ring- und Körpergröße
+  gamestats.js                Eine Spiel-Statistik für alle Quellen: Zonen, Würfe, Fünfer, Saison je Spieler
   motionball.js               Ball über Bewegung + Farbe, Wackel-Ausgleich
   cdn.js                      Externe Skripte mit fester Version + SRI
   files.js                    Videodateien der Sitzung im Speicher (nie hochgeladen)
 
 src/views/  (Bildschirme)
-  topbar.js                   Kopfzeile + Navigation (oben am PC, unten am Handy), shell() = Seitenrahmen
-  home.js                     Start: Einführung, zwei Bereiche, zuletzt bearbeitet
+  topbar.js                   Kopfzeile (Suche, Mannschaft, Saison, Hinweise, Nutzer) + Icon-Leiste links / unten am Handy, shell()
+  dash.js                     Übersicht: Spielanalyse wie im Design-Template
+  players.js                  Spieler-Liste, Spieler-Dashboard, Spielerkarte als PNG
+  sections.js                 Würfe, Fünfer, Video, Export
+  court.js                    Halbfeld: Würfe, Heatmap nach Zonen, Ort-Wähler
+  teamdata.js                 Daten einer Mannschaft laden und rechnen
   games.js                    Gemeinsam: alle Wege (MODES mit area/need/result), Formulare, Karten; Team-Bereich
-  einzel.js                   Einzelspieler-Bereich und Spielerprofil
+  einzel.js                   Trainings gruppieren, Wurftraining-Block für die Spielerseite
   help.js                     Hilfe
   game.js                     Spielansicht: Video links, Reiter rechts
   calibrate.js, scan.js, report.js, pbp-reader.js, events.js, correct.js, frame.js   die vier Auswerte-Schritte
@@ -366,6 +381,10 @@ Alle Tests laufen mit `node`, ohne Browser:
 | `node tests/scout.test.mjs` | Gegneranalyse: Ergebnisliste, Tabelle, Spielerstatistik, Spielbericht, Auswertung | alle bestanden |
 | `node tests/club.test.mjs` | Verein: Namen, Kader-Abgleich über die Nummer, Zusammenführen, Tafel aus der Halle, Spiel-Vorbelegung | alle bestanden |
 | `node tests/shots.test.mjs` | Wurf-Erkennung (Treffer, kurz, lang, Ring raus, Brett rein, Airball, Aussetzer, Wurfform, Bewegung/Farbe, Wackeln) | alle bestanden |
+| `node tests/shots2.test.mjs` | Ball oben aus dem Bild, Ball im Netz bei 10 Bildern/s, Netz-Bewegung bei verdecktem Ball, Airball nach Abwurf, Swish + Eintrittswinkel, Seite, Dribbeln | 9/9 |
+| `node tests/rimfind.test.mjs` | Ring + Netz finden (auch nach Antippen), rote Linie ohne Netz übergehen, Netz-Bewegung, Ring folgt verschobener Kamera | alle bestanden |
+| `node tests/shotgeo.test.mjs` | Entfernung bei verschiedenen Abständen, Neigungen und seitlich | ±0,1 m |
+| `node tests/gamestats.test.mjs` | Zonen, selbst gezählt (Würfe, Fünfer, +/–), TeamSL-Bericht ohne Fehlwürfe, Saison je Spieler | alle bestanden |
 
 Für das Wurftraining gibt es zusätzlich eine Simulation der ganzen Kette: Videobilder mit ffmpeg als RGBA einlesen, Ausschnitt 192×192, dann `estimateShift` → `findBallBlobs` → `pickBall` → `ShotTracker` (Beschreibung in `HANDOFF.md`).
 

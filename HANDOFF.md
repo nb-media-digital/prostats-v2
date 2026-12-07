@@ -1,6 +1,9 @@
-# Übergabe – Stand 2026-12-06
+# Übergabe – Stand 2026-12-08
 
 ## Was zuletzt passiert ist
+- **08.12.:** Funktionen des Design-Templates eingebaut (Übersicht, Spieler, Würfe, Fünfer, Video, Export, Verein-Kader), ganze App **neutral statt grün**, Wurf-Tracking neu (Ring mit Lupe setzen + automatisch suchen, Ring folgt der Kamera, Abwurf über Skelett, Ball oben raus, Ball im Netz / Netz-Bewegung, Airball, Wurfart, Eintrittswinkel, Entfernung). Siehe CHANGELOG. Lokal mit Beispieldaten (`ps2:games` mit Mitzähl-Spielen inkl. Wechseln/Wurforten, TeamSL-Spiel, Training) auf Handy + PC geprüft, keine Fehler. Ring-Setzen mit Lupe an einem Standbild der Halle geprüft (Ellipse liegt genau auf dem Ring).
+- **Warum das Wurftraining am 07.12. nichts traf:** Auf Niclas' Screenshots lag der gesetzte Ring einmal über (Brettrahmen) und einmal unter dem echten Ring; dazu Handy auf dem Boden, Ring am oberen Bildrand. Darum jetzt Zwei-Punkt-Setzen mit Lupe, Nachschärfen, Netz-Rahmen zur Kontrolle und Aufbau-Tipps.
+- **Noch nicht mit echten Würfen getestet:** neue Treffer-Logik nur mit künstlichen Bahnen (`tests/shots2.test.mjs`). Automatische Ring-Suche fand an den 3 echten Screenshots 1 Ring (Gegenlicht, rote Wand dahinter) – Antippen bleibt der Hauptweg.
 - **06.12. spät:** OCR-Aufbereitung (`ocrprep.js`), Gegneranalyse (`scout.js`), Logos, Play-by-Play Bild für Bild. Siehe CHANGELOG (5).
 - **Offen – Verein gemeinsam verwalten (Wunsch Niclas):** mehrere Trainer in einem Verein; Rollen: Vorstand (alle Teams), Trainer (nur eigene Mannschaften); Mannschaften sperrbar; Verein/Hallen/Gegner für alle Mitglieder. Braucht echte Tabellen in Supabase (clubs, club_members mit Rolle, team_members, Spalten club_id/team_id an games) + RLS + Einladung per Code. Geht NICHT über `hall_presets` (das ist pro Nutzer). Erst Konzept mit Niclas abstimmen, SQL muss in seinem Supabase-Konto laufen (Claude hat dort keinen Zugriff).
 - **Offen – „schnell abgespieltes Video“ (Niclas 06.12.):** unklar, welcher Schritt scheiterte; im Konto lag ein KI-Analyse-Spiel ohne Video/Tafel/Bericht. Nachfragen: welcher Reiter, welche Meldung; Video als Testdatei.
@@ -13,15 +16,15 @@
 - Sicherheit für das öffentliche Repo erledigt (30.11.).
 
 ## Offen / nächste Schritte
-1. Wurftraining in der Halle testen: Erkennung prüfen, ggf. `DEFAULTS` in `src/core/shotlogic.js` (Toleranz, Wartezeiten, `armScore`) oder `isBallColor` in `src/core/motionball.js` (Ballfarbe bei Hallenlicht) nachjustieren. Am besten ein echtes Wurfvideo von Niclas als Testdatei nehmen.
+1. Wurftraining in der Halle testen (neue Version, Handy ca. 1–1,5 m hoch, Ring mit Lupe setzen, Körpergröße eintragen): Treffer/Fehlwurf, Entfernung, Netz-Rahmen (`DEFAULTS.netSpike/netDepth`) prüfen; ein Testvideo von Niclas wäre ideal. Danach ggf. ggf. `DEFAULTS` in `src/core/shotlogic.js` (Toleranz, Wartezeiten, `armScore`) oder `isBallColor` in `src/core/motionball.js` (Ballfarbe bei Hallenlicht) nachjustieren. Am besten ein echtes Wurfvideo von Niclas als Testdatei nehmen.
 2. Verein mit echtem Konto testen (Cloud-Speicher in `hall_presets`). Ideen: Spielerseite mit Punkten aus allen Spielberichten je Nummer; Spielfeldmaße der Halle für die Wurfkarte nutzen.
-3. Idee: Wurfposition aus dem Skelett (Füße, `form.spot`) auf ein Halbfeld abbilden → Wurfkarte.
-3. Idee: Seite „Spieler-Einfluss & beste Fünfer“ aus vorhandenen Boxscore-Daten.
+3. Idee: Wurfort im Training aus Entfernung + Richtung (Skelett, `shotgeo.js`) aufs Halbfeld legen → Wurfkarte auch fürs Training.
+3. Fünfer/Spieler-Einfluss gibt es jetzt (`#/fuenfer`); braucht Wechsel im Protokoll. Wurforte in Spielen: beim Mitzählen „Wurfort antippen“ oder in der Übersicht nachtragen.
 4. Neu scannen mit aktueller Version → Genauigkeit im Scan-Tab, Verlauf-CSV prüfen (Auszeiten, Viertel, Minuten). Originalvideo-Ausschnitt + Korrekturen → Ziffern-Netz nachtrainieren (bringt am meisten für noch bessere Einzelbilder).
 5. Optional: `supabase/teams.sql` ausführen. Spieler-Tracking (NVIDIA) – Entscheidung bei Niclas.
 6. Alte Commits enthalten noch echte Spielernamen (nur durch Repo neu anlegen entfernbar) – Entscheidung bei Niclas.
 
 ## Aufbau (kurz)
-- `src/main.js` Router: `#/` Start, `#/team`, `#/teams`, `#/einzel`, `#/spieler/<name>`, `#/hilfe`, `#/spiel/<id>` Auswertung, `#/live|zaehlen/<id>` Mitzählen, `#/wurf/<id>` Wurftraining, `#/fern/<id>/<code>` Fernbedienung.
+- `src/main.js` Router: `#/` Übersicht (`#/uebersicht/<id>`), `#/team` Spiele, `#/spieler` und `#/spieler/<name>`, `#/wuerfe` (alt `#/einzel`), `#/fuenfer`, `#/video`, `#/export`, `#/verein` (alt `#/teams`), `#/gegner/<id>`, `#/willkommen`, `#/hilfe`, `#/spiel/<id>` Auswertung, `#/live|zaehlen/<id>` Mitzählen, `#/wurf/<id>` Wurftraining, `#/fern/<id>/<code>` Fernbedienung.
 - Testen ohne Konto: Kopie mit leerer `src/config.js` per `python3 -m http.server` starten, `localStorage` `ps2:games`/`ps2:teams` mit Beispieldaten füllen.
 - `src/core/` Logik ohne Oberfläche (testbar), `src/views/` Ansichten, `src/store.js` Supabase/lokal.
