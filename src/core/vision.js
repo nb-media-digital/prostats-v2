@@ -72,7 +72,7 @@ export async function loadVision({ genau = false, mitSkelett = true, skelettGena
     const poseBuf = await loadModel(pm);
     poser = await make((o) => mp.PoseLandmarker.createFromOptions(files, o), {
       baseOptions: { modelAssetBuffer: poseBuf },
-      runningMode: 'VIDEO', numPoses: 1, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+      runningMode: 'VIDEO', numPoses: 3, minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
     });
   }
   let lastTs = -1;
@@ -82,14 +82,15 @@ export async function loadVision({ genau = false, mitSkelett = true, skelettGena
       const r = detector.detect(source);
       return (r.detections || []).map((d) => ({ x: d.boundingBox.originX, y: d.boundingBox.originY, w: d.boundingBox.width, h: d.boundingBox.height, score: d.categories?.[0]?.score || 0 }));
     },
-    pose(source, ms) {
-      if (!poser) return null;
+    /** Alle erkannten Personen (bis 3): [[33 Punkte {x,y,v} (0..1)], …] */
+    poses(source, ms) {
+      if (!poser) return [];
       const ts = Math.max(lastTs + 1, Math.round(ms));   // Zeitstempel muss steigen
       lastTs = ts;
       const r = poser.detectForVideo(source, ts);
-      const lm = r.landmarks?.[0];
-      return lm ? lm.map((p) => ({ x: p.x, y: p.y, v: p.visibility ?? 1 })) : null;
+      return (r.landmarks || []).map((lm) => lm.map((p) => ({ x: p.x, y: p.y, v: p.visibility ?? 1 })));
     },
+    pose(source, ms) { return this.poses(source, ms)[0] || null; },
     close() { try { detector.close(); } catch { /* egal */ } try { poser?.close(); } catch { /* egal */ } },
   };
 }
