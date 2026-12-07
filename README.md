@@ -153,7 +153,8 @@ Was als Vorlage, Testmaterial oder Idee kam – und wo es gelandet ist. Videos u
 | 01.12. | Instagram-Reel „Premier-League-Projekte mit KI“ (Ergebnis-Vorhersage, Spielerwert, KI-Scout) | Ideen | Übertragen: „Spieler-Einfluss & beste Fünfer“ (Roadmap) |
 | 01.12. | Instagram-Reel zu Hand-Tracking mit MediaPipe | „So etwas als Wurftracker“ | Wurftraining mit KI |
 | 06.12. | Ausrichtung: V2 = **KI trägt ein** (Unterschied zu V1, alles manuell); Verein → Mannschaft (Jahrgang) → Spieler mit fester Nummer, Halle, Gegner; Onboarding Team/Einzelspieler; Kader aus Verbandsliste oder Spielberichtsbögen | Erste Funktionen für alle Geräte | Verein & Voreinstellungen, Onboarding, Kader automatisch |
-| – | Design-Entwurf **„ProStats Dashboard“** (Übersicht + Spielerseite, dunkles Design) | Neues Aussehen der Auswertung | Noch nicht eingebaut (Roadmap) |
+| – | Design-Entwurf **„ProStats Dashboard“** (Übersicht + Spielerseite + Verein, dunkles Design) | Funktionen und Aufbau der Auswertung | 08.12. eingebaut: Übersicht, Spieler, Würfe, Fünfer, Video, Export, Verein-Kader – ohne Grün, neutral |
+| 07.12. | 3 Screenshots vom Wurftraining in der Halle (Handy am Boden, 0/16 Treffer) + Rückmeldung „Ring mit Netz erkennen, ob geworfen und ob drin, Entfernung; Skelett geht besser“ | Wurf-Tracking verbessern | Ring mit Lupe + automatisch, Netz-Bewegung, Abwurf über Skelett, Ball oben raus, Airball, Wurfart, Entfernung, genaueres Skelett |
 
 Verwandte eigene Apps: **ProStats V1** (Base44, rein händisches Tracking mit Wurfkarte, PDF/Excel-Export) und der **SoloHoops Tracker** (Einzelspieler). V2 ist eine eigene App; zu V1 gibt es eine Export-Schnittstelle (siehe [6.5](#65-export-formate-schnittstelle-zu-v1)).
 
@@ -278,7 +279,7 @@ Tabelle `games` (eine Zeile je Spiel oder Training, nur eigene Zeilen sichtbar):
 |---|---|
 | `heim`, `gast`, `datum`, `halle` | Kopfdaten (Wurftraining: `heim` = Spieler, `gast` = „Wurftraining“) |
 | `video_name`, `video_size`, `video_duration` | nur Name und Größe der Videodatei, nie das Video |
-| `calibration` | Tafel-Rahmen, gelernte Ziffern, Referenzbild für den Kamera-Ausgleich (`refT`), Trainingsbeispiele; **`live`** = Mitzählen { source, settings, state, log, rosters }; **`wurf`** = Wurftraining { settings, shots } |
+| `calibration` | Tafel-Rahmen, gelernte Ziffern, Referenzbild für den Kamera-Ausgleich (`refT`), Trainingsbeispiele; **`live`** = Mitzählen { source, settings, state, log, rosters }; **`wurf`** = Wurftraining { settings (inkl. `rim` {cx, cy, w, h} relativ, `groesse`, `linse`), shots (inkl. `kind`, `dist`, `apex`, `form.entry`) }; **`wurforte`** = Wurforte im Spiel { Schlüssel des Wurfs: {x, y} auf dem Halbfeld 150 × 140 dm } |
 | `scan` | rohe Ablesungen der Tafel |
 | `report`, `report_swap` | gelesener Spielbericht / Play-by-Play; ob Team A der Gast ist |
 | `events` | Körbe mit Videozeit, Spieler, Stand |
@@ -300,7 +301,7 @@ Tabelle `hall_presets`: Tafel-Vorlagen und – ohne eigene Tabellen – der Vere
 | @mediapipe/tasks-vision | 1.2.3 | – | Ball-Erkennung + Skelett |
 | PaddleOCR PP-OCRv5 mobile | fester Commit, SHA-384 | ~8 MB | Zweitmeinung Tafel |
 | EfficientDet-Lite0 / Lite2 | float16 v1, SHA-384 | 7,3 / 12,1 MB | Ball (Lite2 = „genauer“) |
-| Pose Landmarker lite | float16 v1, SHA-384 | 5,8 MB | Skelett |
+| Pose Landmarker lite / full | float16 v1, SHA-384 | 5,8 / 9,4 MB | Skelett (full = „genaueres Skelett“) |
 | eigenes Ziffern-Netz | `src/core/model.js` | klein | LED-Ziffern (896 → 192 → 96 → Klassen) |
 
 Modelle werden beim ersten Mal geladen und im Browser-Cache gehalten.
@@ -310,7 +311,8 @@ Modelle werden beim ersten Mal geladen und im Browser-Cache gehalten.
 - **Körbe:** `prostats-v2/koerbe`, Version 1, Liste `koerbe`. Jeder Eintrag: `team`, `videozeit_s`, `viertel`, `spieluhr`, `trikot`, `name`, `punkte`, `freiwurf_daneben`, `stand`, `status`.
 - **Verlauf (Anzeigetafel):** `prostats-v2/verlauf`, Version 1, Liste `zeilen`. Jede Zeile: `videozeit_s`, `videozeit`, `viertel`, `spieluhr` (Restzeit, auch während Auszeit-Zähler), `spielzeit_s`/`spielzeit` (gespielt seit Spielbeginn), `heim`, `gast`, `fouls_heim`, `fouls_gast`, `ereignis` (`start|korb|korrektur|auszeit|auszeit-ende|pause|pause-ende|viertel|uhr-korrektur|unlesbar|lesbar|minute|ende`), `team`, `punkte`, `info`. CSV mit `;`.
 - **Mitzählen:** Protokoll als CSV.
-- **Wurftraining:** CSV mit Nr, Treffer, Position, Erkannt (KI/Hand), Unsicher, Videozeit, Uhrzeit, Ellbogen, Knie, Abwurfwinkel.
+- **Wurftraining:** CSV mit Nr, Treffer, Position, Art, Entfernung, Erkannt (KI/Hand), Unsicher, Videozeit, Uhrzeit, Ellbogen, Knie, Abwurfwinkel, Eintrittswinkel, Scheitel.
+- **Saison (Export-Seite):** Saison-Statistik je Spieler, Spiele, alle Würfe (mit Zone, Ort in dm, Entfernung, Videozeit) als CSV; Sicherung `prostats-v2/sicherung` (JSON).
 - **Trainingsdaten:** gesammelte Korrekturen als JSON zum Nachtrainieren des Ziffern-Netzes.
 
 ---
@@ -415,13 +417,13 @@ Reine statische Seite. **Cloudflare Pages:** Repo verbinden, Framework *None*, B
 ### Tipps fürs Filmen
 
 - **Spiel:** Anzeigetafel das ganze Spiel im Bild, Kamera fest (Stativ), nicht zoomen, kein Gegenlicht auf der Tafel, mindestens 1080p.
-- **Wurftraining:** seitlich oder schräg hinter dem Werfer, Korb und Werfer im Bild, Stativ, gutes Licht.
+- **Wurftraining:** Handy auf ca. 1–1,5 m Höhe, seitlich oder schräg hinter dem Werfer, Ring im oberen Drittel mit etwas Platz darüber, Werfer von Kopf bis Fuß im Bild, Stativ, gutes Licht. Nicht vom Boden aus nach oben filmen.
 
 ---
 
 ## 10. Grenzen und bekannte Probleme
 
-- **Wurftraining** ist nur mit künstlichen Videos geprüft. Hallenlicht, Trikotfarben (orange!) und weit entfernte Körbe können die Erkennung stören – dann ✓/✗ von Hand und Rückmeldung.
+- **Wurftraining:** Die neue Erkennung ist mit künstlichen Bahnen geprüft, der erste echte Hallentest (alte Version) scheiterte am falsch gesetzten Ring. Gegenlicht und rote Wände hinter dem Ring erschweren die automatische Ring-Suche → Ring mit Lupe setzen. Die Entfernung ist eine Schätzung (Körpergröße eintragen). Trikotfarben (orange!) und weit entfernte Körbe können stören – dann ✓/✗ von Hand.
 - **Hintergrund-Tabs:** Chrome bremst Tabs, die nicht sichtbar sind (Bildschleife ~1×/s). Dann erkennt die Wurf-KI nichts. Am Handy mit offenem Bildschirm kein Problem.
 - **Tafel-Scan:** Einzelne Fehllesungen genau an typischen Zähler-Startwerten (1:00, 2:00) können selten eine Auszeit vortäuschen; Körbe während unlesbarer Tafel haben keine genaue Zeit. Geprüft bisher nur an Simulation + 175-s-Clip – ein ganzes echtes Spiel steht noch aus.
 - **Kamera muss fest stehen**, sonst verrutschen Rahmen (der Kamera-Ausgleich hilft bei kleinen Verschiebungen).
