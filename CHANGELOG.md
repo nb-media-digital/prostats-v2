@@ -2,6 +2,15 @@
 
 Neueste oben. Format: Datum – Version – was sich für Niclas ändert.
 
+## 2026-12-08 (2) – Team und Einzelspieler getrennt, ruhigere Seiten, KI findet Korb, Spieler und Ball-Tempo
+- **Zwei Bereiche statt einer vollen Leiste:** oben links Umschalter **Team | Einzelspieler** (`src/views/topbar.js`, `NAV_TEAM`/`NAV_EINZEL`). Team: Übersicht, Spiele, Spieler, Würfe, Fünfer, Video, Export, Verein. Einzelspieler: Wurftraining und Entwicklung je Spieler. Die App merkt sich den letzten Bereich (`ps2:area`); die Suche gibt es nur im Team-Bereich.
+- **Einzelspieler** (`#/einzel`, `#/einzel/<name>`, `src/views/einzel.js` neu geschrieben): großer Start „Name + 🏀 Training starten“, Tipps zum Filmen, Spieler mit letzten Trainings. Je Spieler eine **Entwicklungsseite**: Quote, beste Serie, Entfernung Ø, Swish-Anteil; Quote je Training; Wurfform; Würfe nach Position; wie die Würfe enden; alle Trainings. Aus einem Training geht „Zurück“ dorthin.
+- **Team-Seiten aufgeräumt:** Übersicht mit Reitern **Überblick · Würfe · Verlauf · Fünfer** statt alles untereinander (`dash.js`). Spielerseite ohne Trainingsliste (nur ein Link „Wurftraining ansehen“), Spielerkarte öffnet als Fenster. „Würfe“ zeigt nur noch Spielwürfe.
+- **KI findet den Korb selbst** (`findHoop` in `src/core/rimfind.js`): sucht das **Brett** (helle, gerade Linien: Rahmen und inneres Rechteck) und daraus den Ring, sonst den Ring direkt über Form/Farbe + Netz. Läuft beim Start automatisch (bis zu 3 Versuche, braucht keine KI-Modelle) und beschriftet **Brett, Ring, Netz**. Antippen bleibt als Weg, wenn sie nichts Sicheres findet. Am Testvideo: Ring ohne Antippen genau gefunden; an Niclas' Hallen-Screenshots: 2 von 3 (die Aufnahme vom Boden schräg nach oben klappt nicht).
+- **Mehrere Spieler mit Skelett:** bis zu 3 Personen (`vision.poses`). Werfer = wer den Ball in der Hand hat, sonst wer es zuletzt war, sonst der Größte; er wird hell gezeichnet, die anderen blass. Wurfform und Entfernung kommen nur vom Werfer.
+- **Ball-Tempo:** live neben dem Ball in km/h (Maßstab am Korb über den Ring 0,46 m, sonst über die Körpergröße des Werfers) und je Wurf das **Abwurf-Tempo** (in Liste, Statistik und CSV). Schätzung: nur die Bewegung quer zur Kamera ist sichtbar.
+- Hilfe erklärt die beiden Bereiche und die neue Erkennung.
+
 ## 2026-12-08 – Dashboard wie im Design, neutrales Aussehen, Wurf-Tracking neu
 - **Ganze App neutral statt grün:** dunkle Grautöne, Weiß als Akzent (Knöpfe, Treffer, Heatmap). Fehlwurf/Fehler bleiben rot, Warnungen gelb.
 - **Seitenrahmen wie im Design-Template:** Kopfzeile mit Suche (Spieler, Spiele, Gegner), Mannschaft wählen, Saison, Hinweise (offene Schritte je Spiel), Nutzer-Menü (Einrichtung, Hilfe, Abmelden). Links eine Icon-Leiste **Übersicht · Spiele · Spieler · Würfe · Fünfer · Video · Export · Verein · Hilfe**, am Handy unten vier Punkte + „Mehr“ (`src/views/topbar.js`).

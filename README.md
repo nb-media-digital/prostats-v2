@@ -52,7 +52,7 @@ Drei Grundsätze gelten für jede Funktion:
 | **Verein & Voreinstellungen** | Verein → Mannschaften (Jahrgang, Liga) → Kader mit fester Nummer; Hallen mit Anzeigetafel, Spielfeld, Kamera; Gegner frei oder mit gemerktem Kader. Neues Spiel übernimmt alles, Spielbericht wird über die Nummer mit dem Kader abgeglichen | 🟡 | Logik-Tests (`club.test.mjs`), lokal im Browser (Handy + PC) |
 | **Mannschaften & Kader** | Spieler nach jedem Korb antippen, erweiterte Statistik | 🟡 | Logik-Tests, im Browser |
 | **Fernbedienung** | Zweites Handy steuert den Spielstand (QR-Code, ohne Login) | 🟡 | Im Browser mit zwei Fenstern |
-| **Wurftraining mit KI** | Handy aufs Stativ, Ring mit Lupe setzen (oder automatisch suchen): Abwurf über das Skelett, Ball auch oben aus dem Bild, Treffer über Ringebene, Ball im Netz oder Netz-Bewegung; Wurfart (Swish/Ring/vorbei/Airball), Eintrittswinkel, Entfernung, Wurfform | 🟡 | Unit-Tests mit künstlichen Bahnen (`shots`, `shots2`, `rimfind`, `shotgeo`), Ring-Setzen an einem Hallen-Standbild. Erster Hallentest (07.12., alte Version) scheiterte am falsch gesetzten Ring → neu gebaut, **neuer Hallentest steht aus** |
+| **Wurftraining mit KI** | Handy aufs Stativ, KI findet Brett/Ring/Netz selbst (oder Ring mit Lupe setzen), bis zu 3 Skelette mit Werfer-Wahl, Ball-Tempo: Abwurf über das Skelett, Ball auch oben aus dem Bild, Treffer über Ringebene, Ball im Netz oder Netz-Bewegung; Wurfart (Swish/Ring/vorbei/Airball), Eintrittswinkel, Entfernung, Wurfform | 🟡 | Unit-Tests mit künstlichen Bahnen (`shots`, `shots2`, `rimfind`, `shotgeo`), Ring-Setzen an einem Hallen-Standbild. Erster Hallentest (07.12., alte Version) scheiterte am falsch gesetzten Ring → neu gebaut, **neuer Hallentest steht aus** |
 | Login & Cloud-Speicher | Supabase, jeder sieht nur seine eigenen Spiele | ✅ | Zugriff von außen geprüft |
 | Spieler-/Objekt-Tracking | Spieler im Video verfolgen | ⏳ | Entscheidung offen, siehe [5.](#5-offene-entscheidungen) |
 | **Übersicht (Spielanalyse)** | Wie im Design-Template: Spielerliste, Taktikboard mit Würfen/Heatmap, Kennzahlen, Wurfverteilung, Spielverlauf, Viertel, Fünfer, letzte Aktionen, DBB-Abgleich | 🟡 | Lokal mit Beispieldaten (Handy + PC), `gamestats.test.mjs` |
@@ -67,24 +67,25 @@ Drei Grundsätze gelten für jede Funktion:
 
 ### Aufbau der App (für neue Nutzer)
 
-Navigation wie im Design-Template: am PC/Tablet eine Icon-Leiste links, am Handy unten (Übersicht, Spiele, Spieler, Würfe, „Mehr“). Oben: Suche über Spieler, Spiele und Gegner, Mannschaft wählen (gilt für Übersicht, Spieler, Würfe, Fünfer), Saison, Hinweise zu offenen Schritten, Nutzer-Menü. Farben neutral (Grautöne, Weiß als Akzent).
+Zwei Bereiche, oben links umschaltbar: **Team** (Spiele, Mannschaft, Verein) und **Einzelspieler** (Wurftraining, Entwicklung je Spieler). Die App merkt sich den letzten Bereich. Navigation wie im Design-Template: am PC/Tablet eine Icon-Leiste links, am Handy unten (Team: Übersicht, Spiele, Spieler, Würfe, „Mehr“; Einzelspieler: 3 Punkte). Oben: Suche über Spieler, Spiele und Gegner, Mannschaft wählen (gilt für Übersicht, Spieler, Würfe, Fünfer), Saison, Hinweise zu offenen Schritten, Nutzer-Menü. Farben neutral (Grautöne, Weiß als Akzent).
 
 | Seite | Adresse | Was dort ist |
 |---|---|---|
 | 👋 **Willkommen** | `#/willkommen` | Onboarding beim ersten Start (später über das Nutzer-Menü erneut) |
-| **Übersicht** | `#/`, `#/uebersicht/<id>` | Spielanalyse des letzten oder gewählten Spiels: Viertel/Ansicht wählen, Spielerliste, Taktikboard (Würfe/Heatmap, Spielerkarte), Spielübersicht (FG, Dreier, Rebounds, Ballverluste, eFG, Freiwürfe), Wurfverteilung, Punkte im Spielverlauf, Punkte pro Viertel, beste Aufstellungen, letzte Aktionen, DBB-Abgleich, Wurforte eintragen |
+| **Übersicht** | `#/`, `#/uebersicht/<id>` | Spielanalyse des letzten oder gewählten Spiels in Reitern (Überblick · Würfe · Verlauf · Fünfer): Viertel/Ansicht wählen, Spielerliste, Taktikboard (Würfe/Heatmap, Spielerkarte), Spielübersicht (FG, Dreier, Rebounds, Ballverluste, eFG, Freiwürfe), Wurfverteilung, Punkte im Spielverlauf, Punkte pro Viertel, beste Aufstellungen, letzte Aktionen, DBB-Abgleich, Wurforte eintragen |
 | **Spiele** | `#/team` | Neues Spiel (3 Wege), Mannschaften, alle Spiele nach Mannschaft mit Suche und Filter |
-| **Spieler** | `#/spieler`, `#/spieler/<name>` | Kader mit fester Nummer; Spieler-Dashboard (Saison/letztes Spiel, Kennzahlen, Wurfkarte, Zonen vs. Team, Punkte pro Spiel, Woher die Punkte, Spielerkarte als PNG) und sein Wurftraining |
-| **Würfe** | `#/wuerfe` (alt `#/einzel`) | Wurfkarte/Heatmap aus allen Spielen mit Filtern, Zonen, offene Wurforte; Wurftraining mit KI |
+| **Spieler** | `#/spieler`, `#/spieler/<name>` | Kader mit fester Nummer; Spieler-Dashboard (Saison/letztes Spiel, Kennzahlen, Wurfkarte, Zonen vs. Team, Punkte pro Spiel, Woher die Punkte, Spielerkarte als PNG im Fenster) und Link zu seinem Wurftraining |
+| **Würfe** | `#/wuerfe` | Wurfkarte/Heatmap aus allen Spielen mit Filtern, Zonen, offene Wurforte |
+| 🏀 **Einzelspieler** | `#/einzel`, `#/einzel/<name>` | Eigener Bereich: Training starten (Name), Spieler mit letzten Trainings; je Spieler Entwicklung (Quote je Training, beste Serie, Entfernung, Swish, Wurfform, Positionen, wie die Würfe enden, alle Trainings) |
 | **Fünfer** | `#/fuenfer` | Beste Aufstellungen der Saison oder je Spiel, Spieler-Einfluss (+/– auf 40 Min) |
 | **Video** | `#/video` | Alle Spiele mit Videodatei und Anzahl Szenen |
 | **Export** | `#/export` | Saison-Statistik, Spiele, alle Würfe (CSV), Sicherung (JSON) |
 | 🛡️ **Verein** | `#/verein` | Verein, Mannschaften mit Kader-Tabelle (Verknüpft: Bericht/Video), Hallen, Gegner. `#/teams` leitet hierher |
 | ❓ **Hilfe** | `#/hilfe` | Alle Bereiche, Wege mit „Du brauchst / Ergebnis“, Wurftraining-Anleitung, Daten, häufige Fragen |
 
-**Ordnung der gespeicherten Daten:** Team-Spiele stehen unter Team, gruppiert nach der eigenen Mannschaft (die Seite, die unter „Mannschaften“ angelegt ist, sonst Heim). Trainings stehen unter Würfe und beim Spieler, gruppiert nach Spieler (Name ohne Unterschied bei Groß-/Kleinschreibung). Technisch liegt beides in derselben Tabelle `games`; der Bereich ergibt sich aus dem Modus (`store.areaOf`).
+**Ordnung der gespeicherten Daten:** Team-Spiele stehen unter Team, gruppiert nach der eigenen Mannschaft (die Seite, die unter „Mannschaften“ angelegt ist, sonst Heim). Trainings stehen im Bereich Einzelspieler, gruppiert nach Spieler (Name ohne Unterschied bei Groß-/Kleinschreibung). Technisch liegt beides in derselben Tabelle `games`; der Bereich ergibt sich aus dem Modus (`store.areaOf`).
 
-Aus einem Spiel geht „Zurück“ in den Team-Bereich, aus einem Wurftraining ins Spielerprofil.
+Aus einem Spiel geht „Zurück“ in den Team-Bereich, aus einem Wurftraining auf die Entwicklungsseite des Spielers (`#/einzel/<name>`).
 
 ### 2.1 🤖 Video automatisch auswerten (`#/spiel/<id>`, am besten am PC) – Bereich Team
 
@@ -108,18 +109,20 @@ Nachbau einer Mitzähl-App im Stil von ScoreCastPro. Vollbild-Kamera, Spielstand
 
 Wie 2.2, nur mit einem fertigen Video vom Gerät statt der Kamera. Spulen, Tempo, jede Aktion bekommt die Videozeit.
 
-### 2.4 🏀 Wurftraining mit KI (`#/wurf/<id>`, Handy) – Bereich Würfe
+### 2.4 🏀 Wurftraining mit KI (`#/wurf/<id>`, Handy) – Bereich Einzelspieler
 
 Handy auf ca. 1–1,5 m Höhe aufs Stativ (Korb und Werfer von Kopf bis Fuß im Bild, über dem Ring etwas Platz), Ring setzen, werfen. Kamera oder Video vom Gerät.
 
-- **Ring setzen:** linken, dann rechten Ringrand antippen – Halten zeigt eine **Lupe** (3-fach). Die App schärft über das Bild nach (`rimfind.js`: Ellipse mit Ring-Farbe rundherum, Umgebung nicht, Netz-Maschen darunter). Ellipsenhöhe per Regler (Ring von unten/oben gesehen). **„Automatisch suchen“** übernimmt nur sichere Funde. Der **Netz-Rahmen** (gestrichelt) zeigt, wo die App das Netz beobachtet. **Ring folgt der Kamera** über das Bildmuster rund um den Ring.
+- **Korb automatisch:** Sobald das Bild da ist, sucht die App **Brett, Ring und Netz** selbst (`findHoop` in `rimfind.js`: helle gerade Linien → Brett und inneres Rechteck → Ring darunter; sonst Ring über Form/Farbe + Netz-Maschen) und beschriftet sie. Bis zu 3 Versuche, nur sichere Funde. Das Brett wandert mit, wenn der Ring der Kamera folgt.
+- **Ring setzen von Hand:** linken, dann rechten Ringrand antippen – Halten zeigt eine **Lupe** (3-fach). Die App schärft über das Bild nach (`rimfind.js`: Ellipse mit Ring-Farbe rundherum, Umgebung nicht, Netz-Maschen darunter). Ellipsenhöhe per Regler (Ring von unten/oben gesehen). **„Automatisch suchen“** übernimmt nur sichere Funde. Der **Netz-Rahmen** (gestrichelt) zeigt, wo die App das Netz beobachtet. **Ring folgt der Kamera** über das Bildmuster rund um den Ring.
 - **Wurf erkennen** (`shotlogic.js`): Abwurf über das Skelett (Ball war in der Hand, fliegt jetzt über Schulterhöhe nach oben) oder Ball fliegt hoch über den Ring; Ball darf **oben aus dem Bild** fliegen; Dribbeln zählt nicht.
 - **Treffer erkennen:** Kreuzung der Ringebene im Ring, **Ball im Netz** kurz nach „über dem Ring“ (auch bei wenigen Bildern/s) oder **Netz bewegt sich** (Helligkeitsänderung im Netz-Rahmen, gegen das eigene Grundrauschen), während der Ball verdeckt ist. Fehlwurf, Ring raus, links/rechts vorbei, **Airball** (Abwurf, aber nie am Ring).
 - **Je Wurf:** Art (Swish, Ring rein, Ring raus, vorbei, Airball), Eintrittswinkel, Scheitelhöhe über dem Ring, **Entfernung** (`shotgeo.js`: Ring 0,46 m und Körpergröße → Abstand zur Kamera, Richtung aus dem Bild, Ring 3,05 m hoch → Abstand am Boden; Neigung des Handys aus der Ellipsenform). Position „Auto“ ordnet nach der Entfernung.
 
 - **Ball-Erkennung doppelt:** MediaPipe EfficientDet (KI, Klasse „sports ball“) *und* klassisch über Bewegung + Ballfarbe im Ausschnitt um den Korb, mit Ausgleich für ein leicht wackelndes Stativ. Das KI-Modell allein fand im Test den Ball kaum – die zweite Erkennung trägt.
 - **Treffer oder Fehlwurf** entscheidet die Stelle, an der der Ball die Ringebene fallend kreuzt. Abpraller von Ring/Brett werden abgewartet; bei kurzen Lücken wird die Flugkurve weitergerechnet (dann als „unsicher“ markiert).
-- **Skelett** (33 Körperpunkte, MediaPipe Pose lite, optional „genauer“ = full) wird geglättet eingeblendet. Je Wurf: Ellbogen beim Abwurf, tiefste Kniebeuge, Abwurfwinkel, Standort der Füße. Die Auswertung stellt **Treffer und Fehlwürfe gegenüber** – der Unterschied zeigt den Fehler.
+- **Skelett** (33 Körperpunkte, MediaPipe Pose lite, optional „genauer“ = full) für **bis zu 3 Personen**. Werfer = wer den Ball in der Hand hat (sonst wer es zuletzt war, sonst der Größte); er wird geglättet und hell gezeichnet, die anderen blass.
+- **Ball-Tempo** live in km/h neben dem Ball (Maßstab: Ring 0,46 m am Korb, sonst Körpergröße des Werfers) und **Abwurf-Tempo** je Wurf (erste 0,3 s nach dem Abwurf). Nur die Bewegung quer zur Kamera ist sichtbar → Schätzung. Je Wurf: Ellbogen beim Abwurf, tiefste Kniebeuge, Abwurfwinkel, Standort der Füße. Die Auswertung stellt **Treffer und Fehlwürfe gegenüber** – der Unterschied zeigt den Fehler.
 - Quote, beste Serie, letzte 10 Würfe, **Positionen** (Frei, Korbleger, Freiwurf, Mitteldistanz, Ecken, Dreier) mit Quote je Position, Ton/Vibration.
 - **Die KI schlägt vor, du bestätigst:** ✓/✗ von Hand, Rückgängig, jeden Wurf umdrehen oder löschen, ▶ springt im Video zum Wurf.
 - Aufnahme mit eingebranntem Skelett, Ballbahn und Zähler. CSV-Export.
@@ -238,7 +241,7 @@ src/core/   (Logik ohne Oberfläche, mit node testbar)
   board-draw.js               Spielstand-Einblendung (Vorschau und Aufnahme, 3 Vorlagen)
   vision.js                   MediaPipe: Ball-Erkennung + Skelett (Modelle mit Prüfsumme)
   shotlogic.js                Wurf-Erkennung (Abwurf, Ringebene, Ball im Netz, Netz-Bewegung, Airball), Wurfart, Wurfform, Zusammenfassung
-  rimfind.js                  Ring + Netz im Bild finden, Netz-Bewegung messen, Ring über Bildmuster verfolgen
+  rimfind.js                  Brett, Ring + Netz im Bild finden (findHoop), Netz-Bewegung messen, Ring über Bildmuster verfolgen
   shotgeo.js                  Entfernung Werfer–Korb aus Ring- und Körpergröße
   gamestats.js                Eine Spiel-Statistik für alle Quellen: Zonen, Würfe, Fünfer, Saison je Spieler
   motionball.js               Ball über Bewegung + Farbe, Wackel-Ausgleich
@@ -253,7 +256,7 @@ src/views/  (Bildschirme)
   court.js                    Halbfeld: Würfe, Heatmap nach Zonen, Ort-Wähler
   teamdata.js                 Daten einer Mannschaft laden und rechnen
   games.js                    Gemeinsam: alle Wege (MODES mit area/need/result), Formulare, Karten; Team-Bereich
-  einzel.js                   Trainings gruppieren, Wurftraining-Block für die Spielerseite
+  einzel.js                   Bereich Einzelspieler: Training starten, Spielerliste, Entwicklungsseite je Spieler
   help.js                     Hilfe
   game.js                     Spielansicht: Video links, Reiter rechts
   calibrate.js, scan.js, report.js, pbp-reader.js, events.js, correct.js, frame.js   die vier Auswerte-Schritte
@@ -279,7 +282,7 @@ Tabelle `games` (eine Zeile je Spiel oder Training, nur eigene Zeilen sichtbar):
 |---|---|
 | `heim`, `gast`, `datum`, `halle` | Kopfdaten (Wurftraining: `heim` = Spieler, `gast` = „Wurftraining“) |
 | `video_name`, `video_size`, `video_duration` | nur Name und Größe der Videodatei, nie das Video |
-| `calibration` | Tafel-Rahmen, gelernte Ziffern, Referenzbild für den Kamera-Ausgleich (`refT`), Trainingsbeispiele; **`live`** = Mitzählen { source, settings, state, log, rosters }; **`wurf`** = Wurftraining { settings (inkl. `rim` {cx, cy, w, h} relativ, `groesse`, `linse`), shots (inkl. `kind`, `dist`, `apex`, `form.entry`) }; **`wurforte`** = Wurforte im Spiel { Schlüssel des Wurfs: {x, y} auf dem Halbfeld 150 × 140 dm } |
+| `calibration` | Tafel-Rahmen, gelernte Ziffern, Referenzbild für den Kamera-Ausgleich (`refT`), Trainingsbeispiele; **`live`** = Mitzählen { source, settings, state, log, rosters }; **`wurf`** = Wurftraining { settings (inkl. `rim` {cx, cy, w, h} relativ, `board` {x0, y0, x1, y1} relativ, `groesse`, `linse`), shots (inkl. `kind`, `dist`, `speed` km/h, `apex`, `form.entry`) }; **`wurforte`** = Wurforte im Spiel { Schlüssel des Wurfs: {x, y} auf dem Halbfeld 150 × 140 dm } |
 | `scan` | rohe Ablesungen der Tafel |
 | `report`, `report_swap` | gelesener Spielbericht / Play-by-Play; ob Team A der Gast ist |
 | `events` | Körbe mit Videozeit, Spieler, Stand |
@@ -311,7 +314,7 @@ Modelle werden beim ersten Mal geladen und im Browser-Cache gehalten.
 - **Körbe:** `prostats-v2/koerbe`, Version 1, Liste `koerbe`. Jeder Eintrag: `team`, `videozeit_s`, `viertel`, `spieluhr`, `trikot`, `name`, `punkte`, `freiwurf_daneben`, `stand`, `status`.
 - **Verlauf (Anzeigetafel):** `prostats-v2/verlauf`, Version 1, Liste `zeilen`. Jede Zeile: `videozeit_s`, `videozeit`, `viertel`, `spieluhr` (Restzeit, auch während Auszeit-Zähler), `spielzeit_s`/`spielzeit` (gespielt seit Spielbeginn), `heim`, `gast`, `fouls_heim`, `fouls_gast`, `ereignis` (`start|korb|korrektur|auszeit|auszeit-ende|pause|pause-ende|viertel|uhr-korrektur|unlesbar|lesbar|minute|ende`), `team`, `punkte`, `info`. CSV mit `;`.
 - **Mitzählen:** Protokoll als CSV.
-- **Wurftraining:** CSV mit Nr, Treffer, Position, Art, Entfernung, Erkannt (KI/Hand), Unsicher, Videozeit, Uhrzeit, Ellbogen, Knie, Abwurfwinkel, Eintrittswinkel, Scheitel.
+- **Wurftraining:** CSV mit Nr, Treffer, Position, Art, Entfernung, Abwurf-Tempo, Erkannt (KI/Hand), Unsicher, Videozeit, Uhrzeit, Ellbogen, Knie, Abwurfwinkel, Eintrittswinkel, Scheitel.
 - **Saison (Export-Seite):** Saison-Statistik je Spieler, Spiele, alle Würfe (mit Zone, Ort in dm, Entfernung, Videozeit) als CSV; Sicherung `prostats-v2/sicherung` (JSON).
 - **Trainingsdaten:** gesammelte Korrekturen als JSON zum Nachtrainieren des Ziffern-Netzes.
 
@@ -325,7 +328,7 @@ Modelle werden beim ersten Mal geladen und im Browser-Cache gehalten.
 2. **Ansicht** in `src/views/<name>.js`: `export async function render<Name>(root, id)` baut die Seite und gibt `{ destroy() }` zurück (Kamera, Schleifen, Listener aufräumen).
 3. **Route** in `src/main.js` eintragen (`#/<route>/<id>`).
 4. **Bereich wählen:** Gehört es zum Team oder zum Einzelspieler? In `src/views/games.js` einen Eintrag in `MODES` (mit `area: 'team' | 'einzel'`, Symbol, Titel, Text, `need`, `result`, Route) und `MODE_BADGE`. Die Kachel dann im passenden Bereich einhängen (`renderTeamArea` in `games.js` bzw. `renderEinzel` in `einzel.js`), ggf. eigenes Formular wie `newTrainingForm`. Gehört der Modus nicht zu „Wurftraining“, `store.areaOf` anpassen. Die Hilfe (`help.js`) zeigt jeden Weg aus `MODES` – dort aufnehmen.
-   Für eine ganz neue Seite in der Navigation: Eintrag in `NAV` (`topbar.js`) und `shell(root, session, '<key>')` benutzen.
+   Für eine ganz neue Seite in der Navigation: Eintrag in `NAV_TEAM` oder `NAV_EINZEL` (`topbar.js`, `areaOfKey` entscheidet den Bereich) und `shell(root, session, '<key>')` benutzen.
 5. **Speichern** über `store.db.update(id, { calibration: { ...game.calibration, <name>: {...} } }, game)`. In `progressOf` (`src/store.js`) den Modus und eine Kurzinfo für die Liste ergänzen.
 6. **Aussehen** am Ende von `styles.css` (eigener Abschnitt). Handy zuerst, Querformat prüfen, sichere Ränder (`env(safe-area-inset-*)`).
 7. **Doku:** Eintrag oben in `CHANGELOG.md`, Stand in `HANDOFF.md`, diese README (Tabelle in 1. und Abschnitt 2).
@@ -384,7 +387,7 @@ Alle Tests laufen mit `node`, ohne Browser:
 | `node tests/club.test.mjs` | Verein: Namen, Kader-Abgleich über die Nummer, Zusammenführen, Tafel aus der Halle, Spiel-Vorbelegung | alle bestanden |
 | `node tests/shots.test.mjs` | Wurf-Erkennung (Treffer, kurz, lang, Ring raus, Brett rein, Airball, Aussetzer, Wurfform, Bewegung/Farbe, Wackeln) | alle bestanden |
 | `node tests/shots2.test.mjs` | Ball oben aus dem Bild, Ball im Netz bei 10 Bildern/s, Netz-Bewegung bei verdecktem Ball, Airball nach Abwurf, Swish + Eintrittswinkel, Seite, Dribbeln | 9/9 |
-| `node tests/rimfind.test.mjs` | Ring + Netz finden (auch nach Antippen), rote Linie ohne Netz übergehen, Netz-Bewegung, Ring folgt verschobener Kamera | alle bestanden |
+| `node tests/rimfind.test.mjs` | Korb über das Brett finden, Ring + Netz finden (auch nach Antippen), rote Linie ohne Netz übergehen, Netz-Bewegung, Ring folgt verschobener Kamera | alle bestanden |
 | `node tests/shotgeo.test.mjs` | Entfernung bei verschiedenen Abständen, Neigungen und seitlich | ±0,1 m |
 | `node tests/gamestats.test.mjs` | Zonen, selbst gezählt (Würfe, Fünfer, +/–), TeamSL-Bericht ohne Fehlwürfe, Saison je Spieler | alle bestanden |
 
