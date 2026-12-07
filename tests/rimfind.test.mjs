@@ -1,5 +1,5 @@
 // Ring und Netz finden, Netz-Bewegung, Ring verfolgen: node tests/rimfind.test.mjs
-import { findRim, netScore, netMotion, patchOf, trackPatch, isRimColor } from '../src/core/rimfind.js';
+import { findRim, findHoop, netScore, netMotion, patchOf, trackPatch, isRimColor } from '../src/core/rimfind.js';
 
 let fails = 0;
 const ok = (c, msg) => { if (!c) { fails++; console.error('FEHLER:', msg); } else console.log('ok –', msg); };
@@ -47,6 +47,22 @@ ok(isRimColor(235, 95, 35) && isRimColor(200, 140, 120) && !isRimColor(230, 230,
   const ref = patchOf(a, W, H, { x0: 130, y0: 120, x1: 210, y1: 200 });
   const tr = trackPatch(ref, b, W, H, 10);
   ok(tr && tr.dx === 5 && tr.dy === 0, `Ring folgt der verschobenen Kamera (dx ${tr?.dx}, dy ${tr?.dy})`);
+}
+{
+  // Blasser Ring vor roter Wand (Gegenlicht): Ringsuche allein schwer – über das Brett (Rahmen + Innenquadrat) gefunden
+  const W2 = 320, H2 = 400, px = new Uint8ClampedArray(W2 * H2 * 4);
+  const set = (x, y, c) => { x = Math.round(x); y = Math.round(y); if (x < 0 || y < 0 || x >= W2 || y >= H2) return; const p = (y * W2 + x) * 4; px[p] = c[0]; px[p + 1] = c[1]; px[p + 2] = c[2]; px[p + 3] = 255; };
+  for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) set(x, y, [150, 45, 40]);                       // rote Wand überall
+  const line = (x0, y0, x1, y1) => { for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) set(x, y, [235, 235, 235]); };
+  const bx0 = 100, bx1 = 220, by0 = 100, by1 = 170;                                                        // Brett 120 × 70 (≈ 1,8 × 1,05)
+  line(bx0, by0, bx1, by0 + 1); line(bx0, by1 - 1, 140, by1); line(180, by1 - 1, bx1, by1); line(bx0, by0, bx0 + 1, by1); line(bx1 - 1, by0, bx1, by1);
+  const sx0 = 140, sx1 = 180, sy0 = 130, sy1 = 160;                                                         // Innenquadrat 40 × 30
+  line(sx0, sy0, sx1, sy0 + 1); line(sx0, sy0, sx0 + 1, sy1); line(sx1 - 1, sy0, sx1, sy1);
+  const cx = 160, cy = 161, rw = 31;
+  for (let y = cy; y < cy + rw * 0.95; y++) for (let x = cx - rw / 2; x <= cx + rw / 2; x++) if ((Math.round(x + y) % 5) === 0 || ((Math.round(x - y) % 5) + 5) % 5 === 0) set(x, y, [225, 225, 228]);
+  for (let k = 0; k < 300; k++) { const a = (2 * Math.PI * k) / 300; set(cx + Math.cos(a) * rw / 2, cy + Math.sin(a) * 4, [200, 150, 140]); }    // blasser Ring
+  const r = findHoop(px, W2, H2);
+  ok(r && r.board && Math.abs(r.rim.cx - cx) <= 4 && Math.abs(r.rim.cy - cy) <= 6 && Math.abs(r.rim.w - rw) <= 8, `Korb über das Brett gefunden (Ring ${r && `${r.rim.cx}/${r.rim.cy} b${r.rim.w}`}, Brett ${r?.board ? 'ja' : 'nein'})`);
 }
 console.log(fails ? `\n${fails} FEHLER` : '\nAlle Ring-Tests bestanden.');
 process.exit(fails ? 1 : 0);
