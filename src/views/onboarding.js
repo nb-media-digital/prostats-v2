@@ -61,7 +61,7 @@ export async function renderOnboarding(root) {
     verein: () => {
       const name = h('input', { type: 'text', value: S.club?.name || '', placeholder: 'z. B. TSV Peiting', autocomplete: 'organization' });
       const short = h('input', { type: 'text', value: S.club?.short || '', placeholder: 'z. B. TSV', maxlength: 6 });
-      const color = h('input', { type: 'color', value: S.club?.color || '#6EE7B7' });
+      const color = h('input', { type: 'color', value: S.club?.color || '#ECEDEF' });
       const logo = logoPicker(S.club?.logo || null);
       const hall = h('input', { type: 'text', value: S.hall?.name || '', placeholder: 'z. B. Sporthalle am Schulzentrum' });
       const ort = h('input', { type: 'text', value: S.hall?.ort || '', placeholder: 'Ort' });

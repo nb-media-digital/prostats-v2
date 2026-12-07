@@ -122,7 +122,7 @@ export function calibratePanel(ctx) {
       const sure = res.net ? d.p >= 0.6 : (d.ch !== '?' && d.score >= 0.8);
       if (res.net && d.ch === 'x') continue;
       for (const g of [cctx, bctx]) {
-        g.strokeStyle = sure ? '#6EE7B7' : '#F5B94A'; g.lineWidth = 1;
+        g.strokeStyle = sure ? '#ECEDEF' : '#F5B94A'; g.lineWidth = 1;
         g.strokeRect(d.box.x0 + 0.5, d.box.y0 + 0.5, d.box.x1 - d.box.x0 - 1, d.box.y1 - d.box.y0 - 1);
       }
     }
@@ -347,7 +347,7 @@ export function calibratePanel(ctx) {
       editor.append(
         h('div', { class: 'preview' }, h('div', { class: 'stack', style: { gap: '6px' } }, cropCanvas, binCanvas), bigValue),
         statusLine,
-        h('p', { class: 'hint' }, 'Grüner Rahmen = sicher erkannte Ziffer, gelb = unsicher. Unten siehst du, wie die Erkennung das Bild sieht.'),
+        h('p', { class: 'hint' }, 'Weißer Rahmen = sicher erkannte Ziffer, gelb = unsicher. Unten siehst du, wie die Erkennung das Bild sieht.'),
         h('div', { class: 'row' },
           h('span', { class: 'small muted' }, 'Stimmt nicht? Richtig ist:'), teachInput,
           h('button', { class: 'btn', onClick: () => teach(teachInput) }, 'Merken'),

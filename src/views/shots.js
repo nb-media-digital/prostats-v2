@@ -10,9 +10,13 @@ import { fileCache } from '../core/files.js';
 import { loadVision } from '../core/vision.js';
 import { ShotTracker, pickBall, summarize } from '../core/shotlogic.js';
 import { findBallBlobs, estimateShift } from '../core/motionball.js';
+import { findRim, netMotion, netBox, patchOf, trackPatch } from '../core/rimfind.js';
+import { shotDistance, bodyPx, zoneFromDist, LENSES } from '../core/shotgeo.js';
 
-export const ZONES = ['Frei', 'Korbleger', 'Freiwurf', 'Mitteldistanz', 'Ecke links', 'Ecke rechts', 'Dreier'];
-const DEFAULT_SETTINGS = { source: 'kamera', camera: 'environment', zone: 'Frei', genau: false, skelett: true, sound: true, toleranz: 0.55, rim: null, aufnahme: true };
+export const ZONES = ['Auto', 'Frei', 'Korbleger', 'Freiwurf', 'Mitteldistanz', 'Ecke links', 'Ecke rechts', 'Dreier'];
+const DEFAULT_SETTINGS = { source: 'kamera', camera: 'environment', zone: 'Auto', genau: false, skelett: true, skelettGenau: false, sound: true, toleranz: 0.55, rim: null, aufnahme: true, groesse: 1.75, linse: 'haupt', folgen: true };
+const KIND = { swish: 'Swish', ring: 'Ring rein', 'ring-raus': 'Ring raus', vorbei: 'vorbei', airball: 'Airball' };
+const de1 = (v) => (typeof v === 'number' ? v.toFixed(1).replace('.', ',') : '–');
 
 const ico = {
   back: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
@@ -72,12 +76,13 @@ export async function renderShots(root, id) {
   }
 
   // ---------- Würfe ----------
-  const flash = { made: null, at: 0 };
+  const flash = { made: null, at: 0, kind: null, side: null, dist: null };
   function nowT() { return isVideo() ? video.currentTime : (rec ? recTime() : null); }
   function addShot(made, auto, extra = {}) {
-    const s = { n: shots.length + 1, made, auto, zone: S.zone, t: nowT(), ts: new Date().toISOString(), ...extra };
+    const zone = S.zone === 'Auto' ? (zoneFromDist(extra.dist) || 'Frei') : S.zone;
+    const s = { n: shots.length + 1, made, auto, zone, t: nowT(), ts: new Date().toISOString(), ...extra };
     shots.push(s);
-    flash.made = made; flash.at = performance.now();
+    flash.made = made; flash.at = performance.now(); flash.kind = extra.kind || null; flash.side = extra.side || null; flash.dist = extra.dist ?? null;
     vibrate(made ? [20, 40, 20] : 40); beep(made);
     save(); paint(); if (sheetOpen === 'stats') renderStats();
   }
@@ -137,7 +142,7 @@ export async function renderShots(root, id) {
       if (url) { URL.revokeObjectURL(url); url = null; video.removeAttribute('src'); }
       startCamera();
     }
-    if (!S.rim) { placing = true; setHint('Tippe im Bild auf die Mitte des Rings.'); }
+    if (!S.rim) startPlacing();
     ensureVision();
     paint();
   }
@@ -165,9 +170,9 @@ export async function renderShots(root, id) {
     if (vision || visionState === 'lädt') return;
     visionState = 'lädt'; paint();
     try {
-      vision = await loadVision({ genau: S.genau, mitSkelett: S.skelett, onStep: (t) => { aiChip.textContent = t; } });
+      vision = await loadVision({ genau: S.genau, mitSkelett: S.skelett, skelettGenau: S.skelettGenau, onStep: (t) => { aiChip.textContent = t; } });
       visionState = 'an';
-      if (!S.rim) setHint('Tippe im Bild auf die Mitte des Rings.');
+      if (!S.rim) { startPlacing(); setTimeout(() => autoFind(true), 800); }
     } catch (err) {
       console.error(err);
       visionState = 'fehler'; visionErr = err.message;
@@ -185,31 +190,129 @@ export async function renderShots(root, id) {
   }
   const rimPx = () => {
     if (!S.rim || !video.videoWidth) return null;
-    return { cx: S.rim.cx * video.videoWidth, cy: S.rim.cy * video.videoHeight, w: S.rim.w * video.videoWidth };
+    const w = S.rim.w * video.videoWidth;
+    return { cx: S.rim.cx * video.videoWidth, cy: S.rim.cy * video.videoHeight, w, h: (S.rim.h ?? 0.25) * w };
   };
 
-  // Ring antippen
-  let placing = !S.rim;
-  board.style.pointerEvents = 'auto';
-  board.addEventListener('click', (e) => {
-    if (!placing || !video.videoWidth) return;
+  // ---------- Ring setzen: linken und rechten Ringrand antippen (mit Lupe), oder automatisch suchen ----------
+  // placing: '' (fertig) | 'left' | 'right'
+  let placing = S.rim ? '' : 'left', leftPt = null;
+  const loupe = h('canvas', { class: 'wurf-loupe', width: 220, height: 220, hidden: true });
+  const lctx = loupe.getContext('2d');
+  function startPlacing() { placing = 'left'; leftPt = null; rimPanel.hidden = true; el.classList.add('placing'); setHint('Ring setzen: Tippe genau auf den LINKEN Rand des Rings (halten = Lupe).'); paint(); }
+  const toVideo = (e) => {
     const f = fit(), r = board.getBoundingClientRect();
-    const x = (e.clientX - r.left - f.ox) / f.s, y = (e.clientY - r.top - f.oy) / f.s;
-    if (x < 0 || y < 0 || x > f.vw || y > f.vh) return;
-    S.rim = { cx: x / f.vw, cy: y / f.vh, w: S.rim?.w || 0.06 };
-    placing = false;
-    save(); showRimSize(); setHint('');
+    return { x: (e.clientX - r.left - f.ox) / f.s, y: (e.clientY - r.top - f.oy) / f.s, sx: e.clientX - r.left, sy: e.clientY - r.top, f };
+  };
+  function showLoupe(p) {
+    if (!video.videoWidth) return;
+    const Z = 3, L = 220, src = L / Z / fit().s;    // Ausschnitt in Videopixeln
+    lctx.clearRect(0, 0, L, L);
+    lctx.save(); lctx.beginPath(); lctx.arc(L / 2, L / 2, L / 2 - 2, 0, 7); lctx.clip();
+    lctx.drawImage(video, p.x - src / 2, p.y - src / 2, src, src, 0, 0, L, L);
+    lctx.restore();
+    lctx.strokeStyle = '#ECEDEF'; lctx.lineWidth = 2; lctx.beginPath(); lctx.arc(L / 2, L / 2, L / 2 - 2, 0, 7); lctx.stroke();
+    lctx.strokeStyle = '#FACC15'; lctx.lineWidth = 1.5;
+    lctx.beginPath(); lctx.moveTo(L / 2 - 16, L / 2); lctx.lineTo(L / 2 + 16, L / 2); lctx.moveTo(L / 2, L / 2 - 16); lctx.lineTo(L / 2, L / 2 + 16); lctx.stroke();
+    const r = board.getBoundingClientRect();
+    loupe.style.left = `${Math.max(4, Math.min(r.width - L - 4, p.sx - L / 2))}px`;
+    loupe.style.top = `${p.sy - L - 40 > 4 ? p.sy - L - 40 : p.sy + 40}px`;
+    loupe.hidden = false;
+  }
+  board.style.pointerEvents = 'auto';
+  board.style.touchAction = 'none';
+  board.addEventListener('pointerdown', (e) => { if (!placing || !video.videoWidth) return; board.setPointerCapture?.(e.pointerId); showLoupe(toVideo(e)); });
+  board.addEventListener('pointermove', (e) => { if (!placing || loupe.hidden) return; showLoupe(toVideo(e)); });
+  board.addEventListener('pointerup', (e) => {
+    if (!placing || !video.videoWidth) return;
+    loupe.hidden = true;
+    const p = toVideo(e);
+    if (p.x < 0 || p.y < 0 || p.x > p.f.vw || p.y > p.f.vh) return;
+    if (placing === 'left') { leftPt = p; placing = 'right'; setHint('Jetzt genau auf den RECHTEN Rand des Rings tippen.'); paint(); return; }
+    const vw = p.f.vw, vh = p.f.vh;
+    const w = Math.abs(p.x - leftPt.x);
+    if (w < vw * 0.01) { toast('Die beiden Punkte liegen zu nah beieinander – bitte linken und rechten Ringrand antippen.', 'err'); startPlacing(); return; }
+    let rim = { cx: (p.x + leftPt.x) / 2, cy: (p.y + leftPt.y) / 2, w, h: S.rim?.h ? S.rim.h * w : 0.25 * w };
+    // Nachschärfen über das Bild (nur kleine Korrektur, die Antipp-Punkte bleiben maßgeblich)
+    const fr = grabSmall(480);
+    if (fr) {
+      const k = fr.k;
+      const found = findRim(fr.px, fr.w, fr.h, { seed: { x: rim.cx * k, y: rim.cy * k }, expW: rim.w * k, minScore: 0.55 });
+      if (found && Math.abs(found.cx / k - rim.cx) < rim.w * 0.2 && Math.abs(found.w / k / rim.w - 1) < 0.3) rim = { cx: rim.cx, cy: found.cy / k, w: (rim.w + found.w / k) / 2, h: found.h / k };
+    }
+    setRim(rim, vw, vh);
+    placing = ''; setHint(''); el.classList.remove('placing');
+    showRimSize();
     paint();
   });
-  const rimSize = h('input', { type: 'range', min: 15, max: 250, value: 60, 'aria-label': 'Ringbreite' });
+  function setRim(rim, vw = video.videoWidth, vh = video.videoHeight) {
+    S.rim = { cx: rim.cx / vw, cy: rim.cy / vh, w: rim.w / vw, h: Math.max(0.05, Math.min(0.9, rim.h / rim.w)) };
+    refPatch = null; save();
+  }
+  /** Aktuelles Videobild verkleinert (max. Kantenlänge L) als Pixel. */
+  const grabC = h('canvas'), grabX = grabC.getContext('2d', { willReadFrequently: true });
+  function grabSmall(L) {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || video.readyState < 2) return null;
+    const k = Math.min(1, L / Math.max(vw, vh)), w = Math.round(vw * k), hh = Math.round(vh * k);
+    if (grabC.width !== w || grabC.height !== hh) { grabC.width = w; grabC.height = hh; }
+    grabX.drawImage(video, 0, 0, w, hh);
+    return { px: grabX.getImageData(0, 0, w, hh).data, w, h: hh, k };
+  }
+  /** Ring automatisch suchen (Farbe + Form + Netz darunter). quiet: beim Start nur übernehmen, wenn sehr sicher. */
+  function autoFind(quiet = false) {
+    const fr = grabSmall(480);
+    if (!fr) { if (!quiet) toast('Noch kein Bild – Kamera oder Video starten.', 'err'); return; }
+    const r = findRim(fr.px, fr.w, fr.h);
+    if (r && r.score >= (quiet ? 0.85 : 0.7)) {
+      setRim({ cx: r.cx / fr.k, cy: r.cy / fr.k, w: r.w / fr.k, h: r.h / fr.k });
+      placing = ''; setHint(''); el.classList.remove('placing');
+      showRimSize('Ring gefunden – liegt die Ellipse genau auf dem Ring und das Netz im Rahmen darunter?');
+      paint();
+    } else if (!quiet) toast('Ring nicht sicher gefunden (Gegenlicht oder rote Wand dahinter?). Bitte linken und rechten Ringrand antippen.', 'info');
+  }
+  const rimSize = h('input', { type: 'range', min: 10, max: 300, value: 60, 'aria-label': 'Ringbreite' });
+  const rimTilt = h('input', { type: 'range', min: 5, max: 90, value: 25, 'aria-label': 'Höhe der Ellipse' });
+  const rimMsg = h('div', { class: 'small' }, '');
   const rimPanel = h('div', { class: 'wurf-rim', hidden: true },
-    h('div', { class: 'small' }, 'Ringbreite anpassen: Der grüne Ring soll genau auf dem echten liegen.'),
-    rimSize,
+    rimMsg,
+    h('label', { class: 'small dim' }, 'Breite', rimSize),
+    h('label', { class: 'small dim' }, 'Höhe der Ellipse (von unten/oben gesehen)', rimTilt),
     h('div', { class: 'row' },
-      h('button', { class: 'btn sm', onClick: () => { placing = true; rimPanel.hidden = true; setHint('Tippe im Bild auf die Mitte des Rings.'); } }, 'Neu setzen'),
-      h('button', { class: 'btn sm primary', onClick: () => { rimPanel.hidden = true; toast('Los geht’s – einfach werfen.', 'ok'); } }, 'Fertig')));
-  rimSize.addEventListener('input', () => { if (S.rim) { S.rim.w = Number(rimSize.value) / 1000; save(); paint(); } });
-  function showRimSize() { rimSize.value = String(Math.round((S.rim?.w || 0.06) * 1000)); rimPanel.hidden = false; }
+      h('button', { class: 'btn sm', onClick: () => startPlacing() }, 'Neu antippen'),
+      h('button', { class: 'btn sm', onClick: () => autoFind(false) }, 'Automatisch suchen'),
+      h('button', { class: 'btn sm primary', onClick: () => { rimPanel.hidden = true; refPatch = null; checkSetup(); toast('Los geht’s – einfach werfen.', 'ok'); } }, 'Fertig')));
+  rimSize.addEventListener('input', () => { if (S.rim) { S.rim.w = Number(rimSize.value) / 1000; refPatch = null; save(); paint(); } });
+  rimTilt.addEventListener('input', () => { if (S.rim) { S.rim.h = Number(rimTilt.value) / 100; save(); paint(); } });
+  function showRimSize(msg = 'Weiße Ellipse genau auf den Ring legen, das Netz soll im gestrichelten Rahmen hängen.') {
+    rimMsg.textContent = msg;
+    rimSize.value = String(Math.round((S.rim?.w || 0.06) * 1000));
+    rimTilt.value = String(Math.round((S.rim?.h ?? 0.25) * 100));
+    rimPanel.hidden = false;
+  }
+  /** Aufbau prüfen und Tipps geben. */
+  function checkSetup() {
+    if (!S.rim) return;
+    if (S.rim.cy < 0.16) toast('Der Ring ist sehr weit oben im Bild. Würfe, die oben rausfliegen, werden trotzdem erkannt – noch besser: Handy etwas höher stellen oder weniger kippen, damit über dem Ring Platz ist.', 'info');
+    else if (S.rim.w < 0.025) toast('Der Ring ist sehr klein im Bild. Näher heran oder Tele/Zoom nutzen – dann erkennt die KI Ball und Netz besser.', 'info');
+  }
+
+  // Ring folgt der Kamera (Stativ verrutscht, Handy wird angetippt): Bildmuster rund um den Ring wiederfinden
+  let refPatch = null, refAt = null, trackN = 0;
+  function followRim() {
+    if (!S.folgen || !S.rim || placing || !rimPanel.hidden) return;
+    const fr = grabSmall(360);
+    if (!fr) return;
+    const rim = rimPx(); if (!rim) return;
+    const k = fr.k, box = { x0: (rim.cx - rim.w * 1.2) * k, x1: (rim.cx + rim.w * 1.2) * k, y0: (rim.cy - rim.w * 0.9) * k, y1: (rim.cy + rim.w * 1.1) * k };
+    if (!refPatch) { refPatch = patchOf(fr.px, fr.w, fr.h, box); refAt = { cx: rim.cx, cy: rim.cy }; return; }
+    const tr = trackPatch(refPatch, fr.px, fr.w, fr.h, Math.max(4, Math.round(rim.w * k * 0.8)));
+    if (!tr || tr.conf < 0.2 || tr.err > 22) return;
+    const nx = refAt.cx + tr.dx / k, ny = refAt.cy + tr.dy / k;
+    if (Math.hypot(nx - rim.cx, ny - rim.cy) < 1.5) return;
+    S.rim.cx = nx / video.videoWidth; S.rim.cy = ny / video.videoHeight;
+    save();
+  }
 
   function setHint(t) { hint.textContent = t; hint.hidden = !t; }
 
@@ -221,6 +324,33 @@ export async function renderShots(root, id) {
   let prevSmall = null, prevCropKey = '';
   let frameNo = 0, lastPose = null, lastDets = [], lastBall = null, fps = 0, fpsT = performance.now(), fpsN = 0, lastVT = -1;
 
+  // Skelett glätten: kleine Zitterbewegungen raus, schnelle echte Bewegungen (Abwurf) bleiben
+  let smooth = null, smoothT = 0;
+  function smoothPose(lm, t, vh) {
+    if (!lm) { if (t - smoothT > 0.5) smooth = null; return smooth; }
+    if (!smooth || t - smoothT > 0.5) { smooth = lm.map((p) => ({ ...p })); smoothT = t; return smooth; }
+    const dt = Math.max(1 / 60, t - smoothT); smoothT = t;
+    smooth = lm.map((p, i) => {
+      const q = smooth[i];
+      const speed = Math.hypot(p.x - q.x, p.y - q.y) / dt / vh;      // Bildhöhen pro Sekunde
+      const a = Math.max(0.3, Math.min(1, 0.3 + speed * 0.6));
+      return { x: q.x + (p.x - q.x) * a, y: q.y + (p.y - q.y) * a, v: q.v * 0.5 + p.v * 0.5 };
+    });
+    return smooth;
+  }
+  /** Entfernung Werfer–Korb beim Abwurf (Meter, geschätzt). */
+  function distanceFor(ev, rim, vw, vh) {
+    if (!rim || !tracker.poses.length) return null;
+    const tr = ev.form?.tRelease ?? ev.tStart;
+    let best = null;
+    for (const p of tracker.poses) if (!best || Math.abs(p.t - tr) < Math.abs(best.t - tr)) best = p;
+    if (!best || Math.abs(best.t - tr) > 0.6) return null;
+    const b = bodyPx(best.lm);
+    if (!b) return null;
+    const r = shotDistance({ rim, feet: b.feet, bodyH: b.h, W: vw, H: vh, heightM: S.groesse || 1.75, fov: LENSES[S.linse]?.fov || 70 });
+    return r ? r.dist : null;
+  }
+
   function detectFrame() {
     const vw = video.videoWidth, vh = video.videoHeight;
     if (!vision || !vw || video.readyState < 2) return;
@@ -228,8 +358,10 @@ export async function renderShots(root, id) {
     const t = isVideo() ? video.currentTime : performance.now() / 1000;
     if (isVideo()) { if (t === lastVT) return; if (t < lastVT || t - lastVT > 1) { tracker.reset(); tracker.trail.length = 0; tracker.poses.length = 0; prevSmall = null; } lastVT = t; }
     frameNo++;
+    if (frameNo % 20 === 0) followRim();
     const rim = rimPx();
     tracker.setRim(rim);
+    tracker.setFrame(vw, vh);
     tracker.o.inside = S.toleranz;
     let dets = [];
     // 1) Ausschnitt um den Korb (Ball ist dort klein – vergrößert sieht die KI ihn besser)
@@ -249,6 +381,9 @@ export async function renderShots(root, id) {
       if (key === prevCropKey && prevSmall) {
         const ks = side / SMALL, expR = (rim.w * 0.26) / ks;
         const shift = estimateShift(px, prevSmall, SMALL, SMALL, 3);   // Stativ wackelt leicht → ausgleichen
+        // Netz-Bewegung (Treffer-Hinweis, auch wenn der Ball im Netz verdeckt ist)
+        const nm = netMotion(px, prevSmall, SMALL, SMALL, { cx: (rim.cx - x0) / ks, cy: (rim.cy - y0) / ks, w: rim.w / ks, h: rim.h / ks }, shift);
+        if (nm !== null) tracker.net(t, nm);
         let blobs = findBallBlobs(px, prevSmall, SMALL, SMALL, expR, { shift });
         if (!blobs.length) blobs = findBallBlobs(px, prevSmall, SMALL, SMALL, expR, { needColor: false, shift }).filter((b) => b.score >= 0.6).map((b) => ({ ...b, score: b.score * 0.5 }));
         for (const b of blobs) {
@@ -274,7 +409,7 @@ export async function renderShots(root, id) {
       }
       if (S.skelett && frameNo % 2 === 0) {
         const lm = vision.pose(fullC, t * 1000);
-        lastPose = lm ? lm.map((p) => ({ x: p.x * vw, y: p.y * vh, v: p.v })) : null;
+        lastPose = smoothPose(lm ? lm.map((p) => ({ x: p.x * vw, y: p.y * vh, v: p.v })) : null, t, vh);
       }
     }
     lastDets = dets;
@@ -282,7 +417,8 @@ export async function renderShots(root, id) {
     lastBall = ball;
     const ev = tracker.update(t, ball, S.skelett && frameNo % 2 === 0 ? lastPose : null);
     if (ev) {
-      addShot(ev.made, true, { conf: ev.conf, form: ev.form, t: isVideo() ? ev.t : (rec ? recTime() : null) });
+      const dist = distanceFor(ev, rim, vw, vh);
+      addShot(ev.made, true, { conf: ev.conf, form: { ...ev.form, entry: ev.entry }, kind: ev.kind, side: ev.side, apex: ev.apex, dist, t: isVideo() ? ev.t : (rec ? recTime() : null) });
       if (ev.conf === 'unsicher') toast(`Unsicher erkannt: ${ev.made ? 'Treffer' : 'Fehlwurf'} – in der Liste (📊) korrigierbar.`, 'info');
     }
     fpsN++;
@@ -298,7 +434,7 @@ export async function renderShots(root, id) {
     const rim = rimPx();
     // Skelett
     if (S.skelett && lastPose && vision) {
-      g.lineWidth = 3 * scale; g.strokeStyle = 'rgba(110,231,183,0.9)';
+      g.lineWidth = 3 * scale; g.strokeStyle = 'rgba(236,237,239,0.9)';
       g.beginPath();
       for (const [a, b] of vision.connections) {
         if (a < 11 || b < 11) continue;   // Gesicht weglassen
@@ -333,40 +469,51 @@ export async function renderShots(root, id) {
     if (rim) {
       const [x, y] = P(rim.cx, rim.cy);
       const age = (performance.now() - flash.at) / 1000;
-      let col = tracker.phase === 'idle' ? 'rgba(110,231,183,0.95)' : '#FACC15';
-      if (age < 0.9 && flash.made !== null) col = flash.made ? '#22C55E' : '#EF4444';
+      let col = tracker.phase === 'idle' ? 'rgba(236,237,239,0.95)' : '#FACC15';
+      if (age < 0.9 && flash.made !== null) col = flash.made ? '#ECEDEF' : '#EF6F64';
       g.strokeStyle = col; g.lineWidth = 3 * scale;
-      g.beginPath(); g.ellipse(x, y, (rim.w / 2) * tf.s, Math.max(3, rim.w * 0.14 * tf.s), 0, 0, 7); g.stroke();
+      g.beginPath(); g.ellipse(x, y, (rim.w / 2) * tf.s, Math.max(2, (rim.h / 2) * tf.s), 0, 0, 7); g.stroke();
+      // Netz-Rahmen (gestrichelt): dort muss das Netz hängen
+      const nb = netBox(rim);
+      const [nx0, ny0] = P(nb.x0, nb.y0), [nx1, ny1] = P(nb.x1, nb.y1);
+      const net = tracker.state.net;
+      g.save(); g.setLineDash([6 * scale, 5 * scale]); g.lineWidth = 1.5 * scale;
+      g.strokeStyle = net?.spike ? 'rgba(250,204,21,0.95)' : 'rgba(236,237,239,0.55)';
+      g.strokeRect(nx0, ny0, nx1 - nx0, ny1 - ny0); g.restore();
     }
+    // Lupe beim Setzen: schon gesetzter linker Punkt
+    if (placing === 'right' && leftPt) { const [x, y] = P(leftPt.x, leftPt.y); g.fillStyle = '#FACC15'; g.beginPath(); g.arc(x, y, 5 * scale, 0, 7); g.fill(); }
     // Treffer/Daneben groß einblenden
     const age = (performance.now() - flash.at) / 1000;
     if (age < 0.9 && flash.made !== null) {
       g.save();
       g.globalAlpha = 1 - age / 0.9;
       g.font = `800 ${Math.round(46 * scale)}px Inter, system-ui, sans-serif`;
-      g.textAlign = 'center'; g.fillStyle = flash.made ? '#22C55E' : '#EF4444';
+      g.textAlign = 'center'; g.fillStyle = flash.made ? '#ECEDEF' : '#EF6F64';
       g.shadowColor = 'rgba(0,0,0,0.6)'; g.shadowBlur = 8 * scale;
       g.fillText(flash.made ? 'TREFFER' : 'DANEBEN', tf.W / 2, tf.H * 0.42);
+      const sub = [flash.kind && flash.kind !== 'vorbei' ? KIND[flash.kind] : null, !flash.made && flash.side ? `${flash.side} vorbei` : null, typeof flash.dist === 'number' ? `≈ ${de1(flash.dist)} m` : null].filter(Boolean).join(' · ');
+      if (sub) { g.font = `700 ${Math.round(20 * scale)}px Inter, system-ui, sans-serif`; g.fillText(sub, tf.W / 2, tf.H * 0.42 + 34 * scale); }
       g.restore();
     }
     // Zähler oben links
     const sm = summarize(shots);
     const pad = (showUi ? 64 : 12) * scale, bw = 210 * scale, bh = 74 * scale;
     const top = showUi ? (tf.safeTop || 12 * scale) : 12 * scale;
-    g.fillStyle = 'rgba(10,14,13,0.78)';
+    g.fillStyle = 'rgba(11,12,14,0.78)';
     roundRect(g, pad, top, bw, bh, 14 * scale); g.fill();
     g.fillStyle = '#fff'; g.textAlign = 'left';
     g.font = `800 ${Math.round(30 * scale)}px Inter, system-ui, sans-serif`;
     g.fillText(`${sm.made}/${sm.att}`, pad + 12 * scale, top + 36 * scale);
     g.font = `700 ${Math.round(22 * scale)}px Inter, system-ui, sans-serif`;
-    g.fillStyle = '#6EE7B7';
+    g.fillStyle = '#ECEDEF';
     g.textAlign = 'right'; g.fillText(`${sm.pct} %`, pad + bw - 12 * scale, top + 34 * scale);
     // letzte 10 Würfe als Punkte
     const last = shots.slice(-10);
     g.textAlign = 'left';
-    last.forEach((s, i) => { g.fillStyle = s.made ? '#22C55E' : '#EF4444'; g.beginPath(); g.arc(pad + 18 * scale + i * 18 * scale, top + 56 * scale, 6 * scale, 0, 7); g.fill(); });
+    last.forEach((s, i) => { g.fillStyle = s.made ? '#ECEDEF' : '#EF6F64'; g.beginPath(); g.arc(pad + 18 * scale + i * 18 * scale, top + 56 * scale, 6 * scale, 0, 7); g.fill(); });
     if (sm.streak >= 3) { g.fillStyle = '#FACC15'; g.font = `700 ${Math.round(12 * scale)}px Inter, system-ui, sans-serif`; g.textAlign = 'right'; g.fillText(`🔥 ${sm.streak} in Folge`, pad + bw - 10 * scale, top + 61 * scale); }
-    if (S.zone !== 'Frei') { g.fillStyle = 'rgba(255,255,255,0.7)'; g.font = `600 ${Math.round(12 * scale)}px Inter, system-ui, sans-serif`; g.textAlign = 'left'; g.fillText(S.zone, pad + 4 * scale, top + bh + 16 * scale); }
+    if (S.zone !== 'Frei' && S.zone !== 'Auto') { g.fillStyle = 'rgba(255,255,255,0.7)'; g.font = `600 ${Math.round(12 * scale)}px Inter, system-ui, sans-serif`; g.textAlign = 'left'; g.fillText(S.zone, pad + 4 * scale, top + bh + 16 * scale); }
   }
   function roundRect(g, x, y, w, hh, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + hh, r); g.arcTo(x + w, y + hh, x, y + hh, r); g.arcTo(x, y + hh, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 
@@ -463,6 +610,8 @@ export async function renderShots(root, id) {
         h('button', { class: `wurf-tag ${s.made ? 'made' : 'miss'}`, 'aria-label': 'Treffer/Fehlwurf umdrehen', onClick: () => { s.made = !s.made; s.korrigiert = true; save(); renderStats(); paint(); } }, s.made ? '✓ Treffer' : '✗ Fehlwurf'),
         h('span', { class: 'small' }, s.zone || 'Frei'),
         h('span', { class: 'small dim' }, s.auto ? (s.conf === 'unsicher' && !s.korrigiert ? 'KI ⚠ unsicher' : 'KI') : 'Hand'),
+        s.kind ? h('span', { class: 'small dim' }, KIND[s.kind] || s.kind) : null,
+        typeof s.dist === 'number' ? h('span', { class: 'small dim' }, `≈ ${de1(s.dist)} m`) : null,
         s.form?.elbow ? h('span', { class: 'small dim' }, `Ellb. ${s.form.elbow}° · Abw. ${fmtForm(s.form.angle)}`) : null,
         h('span', { class: 'spacer' }),
         isVideo() && typeof s.t === 'number' ? h('button', { class: 'btn sm ghost', onClick: () => { video.currentTime = Math.max(0, (s.form?.tRelease ?? s.t) - 1.5); video.play(); closeSheet(); } }, '▶') : null,
@@ -481,7 +630,10 @@ export async function renderShots(root, id) {
         h('tbody', {},
           formRow('Ellbogen beim Abwurf', 'elbow', '180° = Arm ganz gestreckt'),
           formRow('Tiefste Kniebeuge', 'knee', 'kleiner = tiefer gebeugt'),
-          formRow('Abwurfwinkel des Balls', 'angle', 'nur bei Kamera seitlich zum Wurf genau; Richtwert ca. 45–55°'))) : h('p', { class: 'small dim' }, 'Skelett ist aus (Einstellungen).'),
+          formRow('Abwurfwinkel des Balls', 'angle', 'nur bei Kamera seitlich zum Wurf genau; Richtwert ca. 45–55°'),
+          sm.form.entry ? formRow('Eintrittswinkel am Ring', 'entry', 'steiler (über 40°) = mehr Platz im Ring') : null)) : h('p', { class: 'small dim' }, 'Skelett ist aus (Einstellungen).'),
+      Object.keys(sm.kinds || {}).length ? h('div', { class: 'row' }, ...Object.entries(sm.kinds).map(([k, n]) => h('span', { class: 'chip' }, `${KIND[k] || k}: ${n}`))) : null,
+      (() => { const d = shots.map((s) => s.dist).filter((x) => typeof x === 'number'); return d.length ? h('p', { class: 'small' }, `Entfernung: Ø ${de1(d.reduce((a, b) => a + b, 0) / d.length)} m (${de1(Math.min(...d))}–${de1(Math.max(...d))} m) · geschätzt aus Ring- und Körpergröße`) : null; })(),
       h('p', { class: 'small dim' }, 'Wichtig ist der Unterschied zwischen Treffern und Fehlwürfen: Da steckt dein Fehler. Die Werte sind Schätzungen aus einem Handyvideo.'),
       h('h3', {}, `Alle Würfe (${shots.length})`),
       shots.length ? list : h('p', { class: 'small dim' }, 'Noch keine Würfe.'),
@@ -490,8 +642,8 @@ export async function renderShots(root, id) {
         shots.length ? h('button', { class: 'btn sm ghost danger', onClick: () => { if (confirm('Alle Würfe dieser Einheit löschen?')) { shots.length = 0; save(); renderStats(); paint(); } } }, 'Alle löschen') : null)));
   }
   function exportCsv() {
-    const rows = [['Nr', 'Treffer', 'Position', 'Erkannt', 'Unsicher', 'Videozeit', 'Uhrzeit', 'Ellbogen', 'Knie', 'Abwurfwinkel']];
-    for (const s of shots) rows.push([s.n, s.made ? 1 : 0, s.zone || 'Frei', s.auto ? 'KI' : 'Hand', s.conf === 'unsicher' && !s.korrigiert ? 1 : 0, typeof s.t === 'number' ? s.t.toFixed(1) : '', s.ts || '', s.form?.elbow ?? '', s.form?.knee ?? '', s.form?.angle ?? '']);
+    const rows = [['Nr', 'Treffer', 'Position', 'Art', 'Entfernung (m)', 'Erkannt', 'Unsicher', 'Videozeit', 'Uhrzeit', 'Ellbogen', 'Knie', 'Abwurfwinkel', 'Eintrittswinkel', 'Scheitel ueber Ring (m)']];
+    for (const s of shots) rows.push([s.n, s.made ? 1 : 0, s.zone || 'Frei', KIND[s.kind] || '', typeof s.dist === 'number' ? de1(s.dist) : '', s.auto ? 'KI' : 'Hand', s.conf === 'unsicher' && !s.korrigiert ? 1 : 0, typeof s.t === 'number' ? s.t.toFixed(1) : '', s.ts || '', s.form?.elbow ?? '', s.form?.knee ?? '', s.form?.angle ?? '', s.form?.entry ?? '', typeof s.apex === 'number' ? de1(s.apex) : '']);
     download(`Wurftraining_${(game.heim || 'Spieler').replace(/\W+/g, '_')}_${game.datum || ''}.csv`, '﻿' + rows.map((r) => r.map(csvCell).join(';')).join('\n'), 'text/csv');
   }
 
@@ -504,17 +656,25 @@ export async function renderShots(root, id) {
     openSheet('settings', h('div', { class: 'stack' },
       h('div', { class: 'row', style: { justifyContent: 'space-between' } }, h('h2', {}, 'Einstellungen'), h('button', { class: 'btn sm ghost', onClick: closeSheet }, 'Schließen')),
       h('div', { class: 'small dim' }, visionState === 'an' ? `KI läuft auf deinem Gerät (${fps || '–'} Bilder/s).` : visionState === 'fehler' ? `KI-Fehler: ${visionErr}` : 'KI wird geladen …'),
-      h('button', { class: 'set-row', onClick: () => { closeSheet(); placing = true; setHint('Tippe im Bild auf die Mitte des Rings.'); paint(); } }, h('span', {}, '🎯 Korb neu setzen'), h('span', { class: 'spacer' }), '›'),
-      h('button', { class: 'set-row', onClick: () => { closeSheet(); showRimSize(); } }, h('span', {}, '↔ Ringbreite anpassen'), h('span', { class: 'spacer' }), '›'),
+      h('button', { class: 'set-row', onClick: () => { closeSheet(); startPlacing(); } }, h('span', {}, '🎯 Ring neu setzen (linker + rechter Rand)'), h('span', { class: 'spacer' }), '›'),
+      h('button', { class: 'set-row', onClick: () => { closeSheet(); autoFind(false); } }, h('span', {}, '🔍 Ring automatisch suchen'), h('span', { class: 'spacer' }), '›'),
+      h('button', { class: 'set-row', onClick: () => { closeSheet(); showRimSize(); } }, h('span', {}, '↔ Ring-Ellipse anpassen'), h('span', { class: 'spacer' }), '›'),
+      sw('Ring folgt der Kamera (falls das Handy verrutscht)', 'folgen'),
+      h('div', { class: 'set-row' }, h('span', {}, 'Körpergröße Werfer'), h('span', { class: 'spacer' }),
+        h('input', { type: 'number', min: 100, max: 230, step: 1, value: Math.round((S.groesse || 1.75) * 100), style: { width: '80px' }, 'aria-label': 'Körpergröße in cm', onChange: (e) => { const v = Number(e.target.value); if (v >= 100 && v <= 230) { S.groesse = v / 100; save(); } } }), h('span', { class: 'small dim' }, 'cm')),
+      h('div', { class: 'set-row' }, h('span', {}, 'Kamera-Linse'), h('span', { class: 'spacer' }),
+        h('select', { 'aria-label': 'Kamera-Linse', onChange: (e) => { S.linse = e.target.value; save(); } }, ...Object.entries(LENSES).map(([k, v]) => h('option', { value: k, selected: S.linse === k }, v.label)))),
+      h('p', { class: 'small dim' }, 'Körpergröße und Linse braucht die KI für die Entfernung zum Korb. Position „Auto“ ordnet jeden Wurf danach ein (Korbleger, Mitteldistanz, Freiwurf, Dreier).'),
       h('div', { class: 'set-row' }, h('span', {}, 'Treffer-Toleranz'), h('span', { class: 'spacer' }), tolLabel), tol,
       sw('Skelett / Wurfform messen', 'skelett', () => reloadVision()),
+      sw('Genaueres Skelett (langsamer, 9 MB)', 'skelettGenau', () => reloadVision()),
       sw('Genauere Ball-Erkennung (langsamer, 12 MB)', 'genau', () => reloadVision()),
       sw('Ton bei Treffer/Fehlwurf', 'sound'),
       h('div', { class: 'set-row' }, h('span', {}, 'Quelle'), h('span', { class: 'spacer' }),
         h('button', { class: 'btn sm', onClick: () => { closeSheet(); S.source = 'kamera'; save(); applySource(); } }, 'Kamera'),
         h('button', { class: 'btn sm', onClick: () => { closeSheet(); fileInput.click(); } }, 'Video')),
       h('label', { class: 'field' }, h('span', {}, 'Spieler'), h('input', { type: 'text', value: game.heim || '', onChange: (e) => { const v = e.target.value.trim() || 'Ich'; const patch = { heim: v }; Object.assign(game, patch); store.db.update(game.id, patch, game).catch(() => {}); } })),
-      h('p', { class: 'small dim' }, 'Tipps: Kamera seitlich oder schräg hinter dem Werfer, Korb und Werfer im Bild, Handy fest (Stativ). Gutes Licht hilft der KI. Für Freiwürfe/Positionen oben die Position wählen.')));
+      h('p', { class: 'small dim' }, 'So klappt es am besten: Handy auf ca. 1–1,5 m Höhe aufs Stativ, seitlich oder schräg hinter dem Werfer. Ring im oberen Drittel, darüber noch etwas Platz, Werfer von Kopf bis Fuß im Bild. Nicht vom Boden aus nach oben filmen.')));
   }
 
   // ---------- Positions-Leiste ----------
@@ -532,13 +692,13 @@ export async function renderShots(root, id) {
   const side = h('div', { class: 'wurf-side' }, undoBtn,
     h('button', { class: 'lv-btn sm', 'aria-label': 'Auswertung', html: ico.stats, onClick: renderStats }),
     h('button', { class: 'lv-btn sm', 'aria-label': 'Einstellungen', html: ico.gear, onClick: openSettings }),
-    h('button', { class: 'lv-btn sm', 'aria-label': 'Korb setzen', html: ico.hoop, onClick: () => { placing = true; setHint('Tippe im Bild auf die Mitte des Rings.'); paint(); } }),
+    h('button', { class: 'lv-btn sm', 'aria-label': 'Ring setzen', html: ico.hoop, onClick: () => (S.rim ? showRimSize() : startPlacing()) }),
     h('button', { class: 'lv-btn sm', 'aria-label': 'Kamera wechseln', html: ico.flip, onClick: () => { S.camera = S.camera === 'environment' ? 'user' : 'environment'; save(); if (!isVideo()) startCamera(); } }));
   const manual = h('div', { class: 'wurf-manual' }, missBtn, madeBtn);
   const safeProbe = h('div', { class: 'wurf-safe' });
 
-  const el = h('div', { class: 'live wurf' },
-    video, board, safeProbe, recPill, aiChip, exitBtn, hint, side, zoneBar, rimPanel, manual,
+  const el = h('div', { class: `live wurf${placing ? ' placing' : ''}` },
+    video, board, loupe, safeProbe, recPill, aiChip, exitBtn, hint, side, zoneBar, rimPanel, manual,
     h('div', { class: 'lv-bottom' }, recBtn, vBar), startBox, fileInput, sheetWrap);
   root.append(el);
   document.body.classList.add('live-open');

@@ -68,7 +68,7 @@ export function scanPanel(ctx) {
     h('h3', {}, 'Spielstand-Verlauf'),
     nowBox,
     chart,
-    h('p', { class: 'hint small' }, 'Oben: Grün = Heim, Blau = Gast. Unten: Teamfouls je Viertel (rot ab dem 5. Foul = Bonus/Freiwürfe). Orange = Auszeit (TO), grau = Pause, lila Linie = neues Viertel. Klick in den Verlauf springt an die Stelle im Video.'),
+    h('p', { class: 'hint small' }, 'Oben: weiß = Heim, grau = Gast. Unten: Teamfouls je Viertel (rot ab dem 5. Foul = Bonus/Freiwürfe). Orange = Auszeit (TO), grau = Pause, lila Linie = neues Viertel. Klick in den Verlauf springt an die Stelle im Video.'),
     h('div', { class: 'row' },
       h('button', { class: 'btn', onClick: () => { clear(fixHost); fixHost.append(correctionCard(ctx, { onDone: () => { clear(fixHost); renderResult(); } })); } }, 'Stand an dieser Videostelle falsch?'),
       h('button', { class: 'btn ghost', onClick: () => { const n = exportTraining(game); toast(n ? `${n} Korrekturen exportiert.` : 'Noch keine Korrekturen.', n ? 'ok' : 'info'); } }, 'Korrekturen exportieren')),
@@ -364,7 +364,7 @@ export function scanPanel(ctx) {
     g.clearRect(0, 0, W, H);
     const s = game.scan;
     if (!s?.samples?.length || !ch) {
-      g.fillStyle = '#7D8B84'; g.font = '12px Inter, sans-serif'; g.fillText('Noch kein Scan.', 12, 24);
+      g.fillStyle = '#7D8088'; g.font = '12px Inter, sans-serif'; g.fillText('Noch kein Scan.', 12, 24);
       return;
     }
     const t0 = s.from, t1 = Math.max(s.to, t0 + 1);
@@ -380,7 +380,7 @@ export function scanPanel(ctx) {
       const x0 = X(b.from), x1 = Math.max(X(b.to), x0 + 2);
       g.fillStyle = b.kind === 'auszeit' ? 'rgba(245,185,74,0.22)' : 'rgba(125,139,132,0.18)';
       g.fillRect(x0, 2, x1 - x0, H - 4);
-      g.fillStyle = b.kind === 'auszeit' ? '#F5B94A' : '#7D8B84';
+      g.fillStyle = b.kind === 'auszeit' ? '#F5B94A' : '#7D8088';
       if (x1 - x0 > 8 || b.kind === 'auszeit') g.fillText(b.kind === 'auszeit' ? 'TO' : 'Pause', x0 + 2, 12);
     }
     for (const i of a.starts) {
@@ -389,7 +389,7 @@ export function scanPanel(ctx) {
       g.beginPath(); g.moveTo(x, 2); g.lineTo(x, H - 2); g.stroke(); g.setLineDash([]);
       g.fillStyle = '#C3A6FF'; g.fillText(`V${a.period[i] ?? ''}`, x + 3, H - 4);
     }
-    for (const [side, color] of [['home', '#6EE7B7'], ['away', '#7CC4FF']]) {
+    for (const [side, color] of [['home', '#ECEDEF'], ['away', '#8D95A3']]) {
       g.strokeStyle = color; g.lineWidth = 2; g.beginPath();
       let v = ch[side].start ?? 0;
       g.moveTo(X(t0), Y(v));
@@ -402,7 +402,7 @@ export function scanPanel(ctx) {
       const yTop = H - LANE + 2;
       g.fillStyle = 'rgba(255,255,255,0.04)'; g.fillRect(0, yTop - 3, W, LANE);
       g.font = '600 10px Inter, sans-serif';
-      [['foulsHome', '#6EE7B7', yTop + 9], ['foulsAway', '#7CC4FF', yTop + 23]].forEach(([k, color, y]) => {
+      [['foulsHome', '#ECEDEF', yTop + 9], ['foulsAway', '#8D95A3', yTop + 23]].forEach(([k, color, y]) => {
         const arr = a[k];
         let prev = null, lastX = -99;
         for (let i = 0; i < arr.length; i++) {
@@ -418,7 +418,7 @@ export function scanPanel(ctx) {
       });
     }
     const cur = ctx.video.currentTime;
-    if (cur >= t0 && cur <= t1) { g.strokeStyle = 'rgba(232,238,234,0.5)'; g.lineWidth = 1; g.beginPath(); g.moveTo(X(cur), 4); g.lineTo(X(cur), H - 4); g.stroke(); }
+    if (cur >= t0 && cur <= t1) { g.strokeStyle = 'rgba(236,237,239,0.5)'; g.lineWidth = 1; g.beginPath(); g.moveTo(X(cur), 4); g.lineTo(X(cur), H - 4); g.stroke(); }
   }
   chart.addEventListener('click', (e) => {
     const s = game.scan;

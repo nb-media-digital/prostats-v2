@@ -24,8 +24,8 @@ export const MODES = {
   },
   wurf: {
     area: 'einzel', icon: '🏀', title: 'Wurftraining mit KI',
-    text: 'Handy aufs Stativ, werfen: Die KI erkennt Ball und Korb, zählt Treffer und misst deine Wurfform (Skelett).',
-    need: 'Handy + Stativ, Korb im Bild', result: 'Quote, Serien, Positionen, Wurfform', tag: 'Handy', route: (id) => `#/wurf/${id}`,
+    text: 'Handy aufs Stativ, Ring setzen, werfen: Die KI erkennt Abwurf, Ball, Ring und Netz, zählt Treffer, schätzt die Entfernung und misst die Wurfform (Skelett).',
+    need: 'Handy + Stativ, Korb und Werfer im Bild', result: 'Quote, Wurfart, Entfernung, Positionen, Wurfform', tag: 'Handy', route: (id) => `#/wurf/${id}`,
   },
 };
 export const MODE_BADGE = { kamera: 'Live gefilmt', video: 'Selbst gezählt', auto: 'KI-Analyse', wurf: 'Wurftraining' };

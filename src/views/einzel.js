@@ -72,37 +72,25 @@ export async function renderEinzel(root, session) {
   return {};
 }
 
-export async function renderPlayer(root, session, rawName) {
-  const page = shell(root, session, 'einzel');
-  let name = decodeURIComponent(rawName || '').trim() || 'Ich';
-  let games = [], teamsList = [];
-  try { [games, teamsList] = await Promise.all([store.db.list(), store.teams.list().catch(() => [])]); } catch (err) { toast(err.message, 'err'); }
+/**
+ * Wurftraining eines Spielers als Block (für die Spielerseite): Kennzahlen, Entwicklung, Positionen, Wurfform, alle Trainings.
+ * Rückgabe: { el, count } – el ist null, wenn es keine Trainings gibt.
+ */
+export async function trainingBlock(name, games, teamsList) {
   const mine = games.filter((g) => store.areaOf(g) === 'einzel' && playerKey(g.heim) === playerKey(name));
-  if (mine.length) name = canonicalName(mine.map((g) => g.heim));
-  const back = h('a', { class: 'small muted', href: '#/einzel' }, '‹ Einzelspieler');
-  if (!mine.length) {
-    page.append(back, emptyState('👤', name, 'Für diesen Spieler gibt es noch kein Training.',
-      h('a', { class: 'btn primary', href: '#/einzel?neu=wurf' }, '🏀 Wurftraining starten')));
-    return {};
-  }
-  // Würfe aller Trainings laden (die Liste enthält nur die Kurzinfo)
+  const formHost = h('div');
+  const newBtn = h('button', { class: 'btn primary', onClick: () => { clear(formHost).append(newTrainingForm({ teamsList, games, presetName: name, onCancel: () => clear(formHost) })); } }, `🏀 Neues Wurftraining für ${name}`);
+  if (!mine.length) return { el: h('div', { class: 'stack' }, h('div', { class: 'row' }, newBtn), formHost), count: 0 };
   let full = [];
   try { full = await store.db.getMany(mine.map((g) => g.id)); } catch (err) { toast(err.message, 'err'); }
   const byId = new Map(full.map((g) => [g.id, g]));
   const sessions = mine.slice().sort((a, b) => (a.datum || '').localeCompare(b.datum || '') || (a.updated_at || '').localeCompare(b.updated_at || ''));
   const allShots = sessions.flatMap((g) => byId.get(g.id)?.calibration?.wurf?.shots || []);
   const sm = summarize(allShots);
-  const team = teamsList.find((t) => (t.players || []).some((p) => playerKey(p.name) === playerKey(name)));
-  const trikot = team?.players.find((p) => playerKey(p.name) === playerKey(name))?.nr;
-
   const kpi = (v, l) => h('div', { class: 'kpi' }, h('div', { class: 'num kpi-v' }, v), h('div', { class: 'small muted' }, l));
-  const head = h('section', { class: 'card player-head' },
-    h('div', { class: 'row', style: { gap: '14px' } },
-      h('span', { class: 'avatar big' }, name.split(/\s+/).map((x) => x[0]).join('').slice(0, 2).toUpperCase()),
-      h('div', {}, h('h1', { class: 'home-h' }, name), h('div', { class: 'muted small' }, [team ? `${team.name}${trikot !== undefined ? ` · #${trikot}` : ''}` : null, `${sessions.length} ${sessions.length === 1 ? 'Training' : 'Trainings'}`].filter(Boolean).join(' · ')))),
-    h('div', { class: 'kpis' }, kpi(`${sm.pct} %`, 'Quote gesamt'), kpi(`${sm.made}/${sm.att}`, 'Treffer'), kpi(String(sm.best), 'beste Serie'), kpi(String(sessions.length), 'Trainings')));
-
-  // Verlauf: Quote je Training
+  const dists = allShots.map((s) => s.dist).filter((d) => typeof d === 'number');
+  const head = h('section', { class: 'card' }, h('div', { class: 'kpis' }, kpi(`${sm.pct} %`, 'Quote gesamt'), kpi(`${sm.made}/${sm.att}`, 'Treffer'), kpi(String(sm.best), 'beste Serie'), kpi(String(sessions.length), 'Trainings'),
+    dists.length ? kpi(`${(dists.reduce((a, b) => a + b, 0) / dists.length).toFixed(1).replace('.', ',')} m`, 'Ø Entfernung') : null));
   const withShots = sessions.filter((g) => (byId.get(g.id)?.calibration?.wurf?.shots || []).length);
   const chart = h('div', { class: 'card' }, h('h3', {}, 'Entwicklung'),
     withShots.length ? h('div', { class: 'bars', role: 'img', 'aria-label': 'Quote je Training' },
@@ -111,29 +99,22 @@ export async function renderPlayer(root, session, rawName) {
         return h('a', { class: 'bar', href: MODES.wurf.route(g.id), title: `${fmtDate(g.datum)}: ${s.made}/${s.att}` },
           h('span', { class: 'bar-v num' }, `${s.pct}%`), h('span', { class: 'bar-f', style: { height: `${Math.max(4, s.pct)}%` } }), h('span', { class: 'bar-l small muted' }, fmtDate(g.datum)?.slice(0, 5) || '–'));
       })) : h('p', { class: 'muted small' }, 'Noch keine Würfe gespeichert.'));
-
-  // Positionen
   const zones = Object.entries(sm.zones).sort((a, b) => b[1].att - a[1].att);
   const zoneTbl = h('div', { class: 'card' }, h('h3', {}, 'Nach Position'),
     zones.length ? h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, h('th', {}, 'Position'), h('th', {}, 'Treffer'), h('th', {}, 'Quote'))),
       h('tbody', {}, ...zones.map(([z, v]) => h('tr', {}, h('td', {}, z), h('td', { class: 'num' }, `${v.made}/${v.att}`), h('td', { class: 'num' }, `${pct(v.made, v.att)} %`))))) : h('p', { class: 'muted small' }, '–'));
-
-  // Wurfform
   const f = (v) => (typeof v === 'number' ? `${v}°` : '–');
   const formTbl = h('div', { class: 'card' }, h('h3', {}, 'Wurfform (KI-Skelett)'),
     h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Treffer'), h('th', {}, 'Fehlwürfe'))),
       h('tbody', {},
         h('tr', {}, h('td', {}, 'Ellbogen beim Abwurf'), h('td', { class: 'num' }, f(sm.form.elbow.treffer)), h('td', { class: 'num' }, f(sm.form.elbow.fehl))),
         h('tr', {}, h('td', {}, 'Tiefste Kniebeuge'), h('td', { class: 'num' }, f(sm.form.knee.treffer)), h('td', { class: 'num' }, f(sm.form.knee.fehl))),
-        h('tr', {}, h('td', {}, 'Abwurfwinkel'), h('td', { class: 'num' }, f(sm.form.angle.treffer)), h('td', { class: 'num' }, f(sm.form.angle.fehl))))),
+        h('tr', {}, h('td', {}, 'Abwurfwinkel'), h('td', { class: 'num' }, f(sm.form.angle.treffer)), h('td', { class: 'num' }, f(sm.form.angle.fehl))),
+        sm.form.entry ? h('tr', {}, h('td', {}, 'Eintrittswinkel am Ring'), h('td', { class: 'num' }, f(sm.form.entry.treffer)), h('td', { class: 'num' }, f(sm.form.entry.fehl))) : null)),
     h('p', { class: 'small muted' }, 'Wichtig ist der Unterschied zwischen Treffern und Fehlwürfen. Werte sind Schätzungen aus dem Handyvideo.'));
-
-  const formHost = h('div');
-  const newBtn = h('button', { class: 'btn primary', onClick: () => { clear(formHost).append(newTrainingForm({ teamsList, games, presetName: name, onCancel: () => clear(formHost) })); } }, `🏀 Neues Training für ${name}`);
-
-  page.append(back, head, h('div', { class: 'row' }, newBtn), formHost,
+  const el = h('div', { class: 'stack' }, head, h('div', { class: 'row' }, newBtn), formHost,
     h('div', { class: 'profile-grid' }, chart, zoneTbl, formTbl),
-    h('h2', {}, 'Alle Trainings'),
+    h('h3', {}, 'Alle Trainings'),
     h('div', { class: 'games' }, ...sessions.slice().reverse().map((g) => gameCard(g, { inProfile: true, onRemoved: () => location.reload() }))));
-  return {};
+  return { el, count: sessions.length };
 }

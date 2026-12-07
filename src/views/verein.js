@@ -3,7 +3,8 @@
 //   Hallen: Anzeigetafel-Vorlage, Spielfeld, Kamera · Gegner: frei oder mit gemerktem Kader
 import * as store from '../store.js';
 import { h, clear, toast } from '../ui/dom.js';
-import { shell } from './topbar.js';
+import { shell, pickTeam, setCurTeam } from './topbar.js';
+import { loadTeamData } from './teamdata.js';
 import { POSITIONS, teamFullName, teamShort, initials, cleanRoster, parseRosterSmart, cleanCourt, COURT_DEFAULT } from '../core/club.js';
 import { kaderImport } from './kaderimport.js';
 
@@ -44,7 +45,7 @@ export async function renderVerein(root, session) {
   function clubForm(c) {
     const name = h('input', { type: 'text', value: c?.name || '', placeholder: 'z. B. TSV Peiting', required: true });
     const short = h('input', { type: 'text', value: c?.short || '', placeholder: 'z. B. TSV', maxlength: 6 });
-    const color = h('input', { type: 'color', value: c?.color || '#6EE7B7' });
+    const color = h('input', { type: 'color', value: c?.color || '#ECEDEF' });
     const saison = h('input', { type: 'text', value: c?.saison || '', placeholder: 'z. B. 25/26' });
     const logo = logoPicker(c?.logo || null);
     return h('form', { class: 'card stack', onSubmit: async (e) => {
@@ -98,17 +99,46 @@ export async function renderVerein(root, session) {
       h('p', { class: 'hint', style: { margin: 0, flex: '1 1 260px' } }, 'Jeder Spieler hat eine feste Nummer. Steht im Spielbericht „#10 – 2 Punkte“, landet der Korb bei deinem Spieler mit der 10.'),
       h('button', { class: 'btn primary', onClick: () => openEditor(teamForm(null)) }, '+ Mannschaft')));
     if (!V.teams.length) { listHost.append(h('p', { class: 'muted' }, 'Noch keine Mannschaft. Lege deine erste mit Jahrgang und Kader an.')); return; }
-    const grid = h('div', { class: 'games' });
+    const cur = pickTeam(V.teams);
+    const list = h('div', { class: 'card team-list' }, h('h2', {}, 'Mannschaften'));
     for (const t of V.teams) {
       const ps = cleanRoster(t.players);
-      grid.append(h('button', { class: 'card game-card team-card', onClick: () => openEditor(teamForm(t)) },
-        h('div', { class: 'row', style: { gap: '10px', flexWrap: 'nowrap' } },
-          h('span', { class: 'team-short', style: { borderColor: t.color } }, teamShort(t, V.club) || initials(t.name)),
-          h('div', { style: { minWidth: 0 } }, h('div', { class: 'teams' }, t.name), h('div', { class: 'muted small' }, [t.jahrgang ? `Jg. ${t.jahrgang}` : null, t.liga, t.saison ? `Saison ${t.saison}` : null].filter(Boolean).join(' · ') || 'Jahrgang/Liga noch offen'))),
-        h('div', { class: 'muted small' }, ps.length ? ps.map((p) => `#${p.nr}${p.name ? ` ${p.name.split(/[ ,]+/).filter(Boolean).slice(-1)[0]}` : ''}`).join(' · ') : 'Noch kein Kader'),
-        h('div', { class: 'small' }, `${ps.length} Spieler${(t.ohneNr || []).length ? ` + ${t.ohneNr.length} ohne Nummer` : ''}${t.coach ? ` · Trainer: ${t.coach}` : ''}`)));
+      list.append(h('button', { type: 'button', class: 'pl-row', 'aria-pressed': String(t.id === cur?.id), onClick: () => { setCurTeam(t.id); clear(editorHost); renderList(); } },
+        h('span', { class: 'team-short', style: { borderColor: t.color } }, teamShort(t, V.club) || initials(t.name)),
+        h('span', { class: 'pl-n' }, h('span', {}, t.name), h('span', { class: 'small muted' }, [t.jahrgang ? `Jg. ${t.jahrgang}` : null, t.liga].filter(Boolean).join(' · ') || 'Jahrgang/Liga offen')),
+        h('span', { class: 'small muted' }, `${ps.length} Spieler`)));
     }
-    listHost.append(grid);
+    const kader = cur ? kaderCard(cur) : null;
+    listHost.append(h('div', { class: 'dash-row v1' }, list, kader));
+  }
+
+  // Kader der gewählten Mannschaft als Tabelle (wie im Design): Nr, Spieler, Position, Jahrgang, Spiele, verknüpft mit Bericht/Video
+  function kaderCard(t) {
+    const ps = cleanRoster(t.players);
+    const linkCell = (p) => {
+      const rep = (p.spiele || []).length > 0;
+      return h('td', {}, h('div', { class: 'row', style: { gap: '4px' } }, h('span', { class: `link-chip ${rep ? 'on' : ''}`, title: rep ? 'Im Spielbericht über die Nummer gefunden' : 'Noch in keinem Spielbericht' }, 'Bericht'), h('span', { class: 'link-chip vid', 'data-nr': String(p.nr) }, 'Video')));
+    };
+    const tbl = h('table', { class: 'tbl kader-tbl' },
+      h('thead', {}, h('tr', {}, ...['Nr.', 'Spieler', 'Position', 'Jahrgang', 'Spiele', 'Verknüpft'].map((x) => h('th', { scope: 'col' }, x)))),
+      h('tbody', {}, ...ps.map((p) => h('tr', {},
+        h('td', {}, h('span', { class: 'pl-no' }, p.nr)),
+        h('td', { class: 'b' }, h('a', { href: `#/spieler/${encodeURIComponent(p.name || '')}` }, p.name || '–')),
+        h('td', { class: 'muted' }, p.pos || '–'), h('td', { class: 'muted num' }, p.jahrgang || '–'),
+        h('td', { class: 'num' }, String((p.spiele || []).length)), linkCell(p)))));
+    // Video: hat der Spieler Körbe mit Videostelle? (aus den ausgewerteten Spielen)
+    loadTeamData().then((D) => {
+      if (D.team?.id !== t.id) return;
+      const withT = new Set(D.stats.flatMap((s) => s.shots.filter((x) => x.t !== null && x.t !== undefined).map((x) => x.nr)));
+      tbl.querySelectorAll('.link-chip.vid').forEach((el) => { const on = withT.has(Number(el.dataset.nr)); el.classList.toggle('on', on); el.title = on ? 'Szenen im Video zugeordnet' : 'Noch keine Szene mit Videostelle'; });
+    }).catch(() => {});
+    return h('div', { class: 'card kader-card' },
+      h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'flex-start' } },
+        h('div', {}, h('h2', {}, `Kader · ${t.name}`), h('div', { class: 'small muted' }, [t.jahrgang ? `Jg. ${t.jahrgang}` : null, t.liga, t.saison ? `Saison ${t.saison}` : null, t.coach ? `Trainer: ${t.coach}` : null].filter(Boolean).join(' · ') || 'Jahrgang, Liga und Trainer unter „Bearbeiten“')),
+        h('div', { class: 'row' }, h('button', { class: 'btn', onClick: () => openEditor(teamForm(t)) }, 'Bearbeiten / Kader importieren'), h('button', { class: 'btn primary', onClick: () => openEditor(teamForm(t)) }, '+ Spieler'))),
+      ps.length ? h('div', { class: 'table-wrap' }, tbl) : h('p', { class: 'muted small' }, 'Noch kein Kader. Unter „Bearbeiten“ aus Spielbericht, Foto oder Liste erstellen.'),
+      (t.ohneNr || []).length ? h('p', { class: 'small muted' }, `${t.ohneNr.length} Spieler ohne Nummer – sie bekommen ihre Nummer aus dem ersten Spielbericht.`) : null,
+      h('div', { class: 'note-row small muted' }, 'Die Nummer bleibt fest. Steht im Spielbericht „#10 – 2 Punkte“, landet der Korb beim Spieler mit der 10 und die Szene in seinem Video. Trägt jemand ausnahmsweise eine andere Nummer, wird das nur für dieses Spiel geändert.'));
   }
 
   function teamForm(team) {
@@ -249,10 +279,10 @@ export async function renderVerein(root, session) {
   }
 
   function oppForm(opp, goScout = false) {
-    const o = structuredClone(opp || { name: '', mode: 'frei', color: '#7CC4FF', players: [] });
+    const o = structuredClone(opp || { name: '', mode: 'frei', color: '#8D95A3', players: [] });
     const name = h('input', { type: 'text', value: o.name, placeholder: 'z. B. SC Beispiel', required: true });
     const short = h('input', { type: 'text', value: o.short || '', placeholder: 'Kürzel', maxlength: 6 });
-    const color = h('input', { type: 'color', value: o.color || '#7CC4FF' });
+    const color = h('input', { type: 'color', value: o.color || '#8D95A3' });
     const logo = logoPicker(o.logo || null);
     let mode = o.mode || 'frei';
     const rosterWrap = h('div', { class: 'stack' });
@@ -287,10 +317,10 @@ export async function renderVerein(root, session) {
   }
 
   page.append(
-    h('div', { class: 'area-head' }, h('div', { class: 'area-ico' }, '🛡️'), h('div', {}, h('h1', { class: 'home-h' }, 'Verein & Voreinstellungen'), h('p', { class: 'muted' }, 'Einmal anlegen – bei jedem Spiel automatisch dabei.'))),
+    h('section', { class: 'dash-head' }, h('div', {}, h('div', { class: 'dash-eyebrow muted' }, 'Voreinstellungen · einmal anlegen, bei jedem Spiel dabei'), h('h1', {}, 'Verein & Voreinstellungen')), tabsEl),
     chain(),
     clubHost,
-    tabsEl, editorHost, listHost);
+    editorHost, listHost);
   await load();
   return {};
 }

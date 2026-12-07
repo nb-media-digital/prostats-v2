@@ -199,7 +199,7 @@ export async function renderGame(root, id) {
       g.font = '600 12px Inter, sans-serif';
       const tw = g.measureText(label).width + 10;
       g.fillStyle = color; g.fillRect(x, Math.max(0, y - 18), tw, 18);
-      g.fillStyle = '#0A0E0D'; g.fillText(label, x + 5, Math.max(13, y - 5));
+      g.fillStyle = '#0B0C0E'; g.fillText(label, x + 5, Math.max(13, y - 5));
     };
     for (const [k, def] of Object.entries(FIELD_DEFS)) if (fields[k]) box(fields[k], def.color, def.label, false);
     if (ctx.draw?.temp) box(ctx.draw.temp, '#FFFFFF', 'neu', true);

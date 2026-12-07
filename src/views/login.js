@@ -20,7 +20,7 @@ export function renderLogin(root) {
   const reset = () => run(async () => { await store.resetPassword(email.value); show('Link zum Zurücksetzen ist unterwegs.', 'ok'); });
 
   const form = h('form', { class: 'card', onSubmit: (e) => { e.preventDefault(); login(); } },
-    h('div', { class: 'brand' }, h('span', { class: 'logo', html: '<svg width="18" height="18" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="9" fill="none" stroke="#0A0E0D" stroke-width="2.5"/><path d="M6 15h18M15 6v18" stroke="#0A0E0D" stroke-width="2.5"/></svg>' }), 'ProStats V2'),
+    h('div', { class: 'brand' }, h('span', { class: 'logo', html: '<svg width="18" height="18" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="9" fill="none" stroke="#0B0C0E" stroke-width="2.5"/><path d="M6 15h18M15 6v18" stroke="#0B0C0E" stroke-width="2.5"/></svg>' }), 'ProStats V2'),
     h('p', { class: 'muted', style: { margin: 0 } }, 'Spielvideo und Spielbericht synchron. Melde dich an, um deine Spiele zu öffnen.'),
     h('label', { class: 'field' }, h('span', {}, 'E-Mail'), email),
     h('label', { class: 'field' }, h('span', {}, 'Passwort'), pw),

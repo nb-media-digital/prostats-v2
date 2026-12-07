@@ -7,6 +7,7 @@ import * as store from '../store.js';
 import { h, clear, toast, fmtTime, icon, csvCell } from '../ui/dom.js';
 import { LiveGame, DEFAULT_SETTINGS, STAT_KINDS, clockText, periodLabel, periodSeconds } from '../core/livestate.js';
 import { boxScore, fmtMin } from '../core/boxscore.js';
+import { courtPicker } from './court.js';
 import { drawBoard } from '../core/board-draw.js';
 import { fileCache } from '../core/files.js';
 import { loadLib } from '../core/cdn.js';
@@ -68,6 +69,7 @@ export async function renderLive(root, id, mode = 'kamera') {
     if (lg.settings.animate) flash[side] = 0.0001;
     vibrate(); changed();
     if (ask && nr === null && lg.settings.askPlayer && lg.rosters[side]?.length) askPlayer(side, e);
+    else if (ask && pts >= 2) askSpot(e);
   }
   function undo(side) {
     const e = lg.undo(side);
@@ -90,10 +92,29 @@ export async function renderLive(root, id, mode = 'kamera') {
     const name = side === 'home' ? lg.settings.homeName : lg.settings.awayName;
     picker.append(h('span', { class: 'small' }, `+${entry.value} ${name} – wer?`),
       ...sortedRoster(side).map((p) => h('button', { class: `pick${(lg.state.onCourt[side] || []).includes(p.nr) ? ' on' : ''}`, title: p.name,
-        onClick: () => { lg.assign(entry.id, p.nr); picker.hidden = true; vibrate(); changed(); } }, String(p.nr))),
-      h('button', { class: 'pick skip', 'aria-label': 'Ohne Spieler', onClick: () => { picker.hidden = true; } }, '✕'));
+        onClick: () => { lg.assign(entry.id, p.nr); picker.hidden = true; vibrate(); changed(); askSpot(entry); } }, String(p.nr))),
+      h('button', { class: 'pick skip', 'aria-label': 'Ohne Spieler', onClick: () => { picker.hidden = true; askSpot(entry); } }, '✕'));
     picker.hidden = false;
     pickTimer = setTimeout(() => { picker.hidden = true; }, 10000);
+  }
+
+  // ---------- Wurfort antippen (für Wurfkarte und Heatmap) ----------
+  const spotBox = h('div', { class: 'lv-spot', hidden: true });
+  let spotTimer = null;
+  function askSpot(entry) {
+    if (!entry || !lg.settings.askSpot || !(entry.value >= 2) || !(entry.type === 'pts' || entry.type === 'miss')) return;
+    clearTimeout(spotTimer);
+    const done = () => { spotBox.hidden = true; clearTimeout(spotTimer); };
+    const pk = courtPicker((v) => {
+      game.calibration = { ...(game.calibration || {}), wurforte: { ...(game.calibration?.wurforte || {}), [entry.id]: v } };
+      vibrate(); save(); setTimeout(done, 200);
+    });
+    const who = entry.nr !== null && entry.nr !== undefined ? ` #${entry.nr}` : '';
+    clear(spotBox).append(h('div', { class: 'row', style: { justifyContent: 'space-between' } },
+      h('span', { class: 'small' }, `Wo war der ${entry.value === 3 ? 'Dreier' : 'Wurf'}${who}? ${entry.type === 'miss' ? '(daneben)' : ''}`),
+      h('button', { class: 'pick skip', 'aria-label': 'Ohne Ort', onClick: done }, '✕')), pk.el);
+    spotBox.hidden = false;
+    spotTimer = setTimeout(done, 12000);
   }
 
   const group = (side) => h('div', { class: `lv-group ${side}` },
@@ -310,12 +331,12 @@ export async function renderLive(root, id, mode = 'kamera') {
       h('div', { class: 'seg st-seg' }, ...['home', 'away'].map((sd) => h('button', { 'aria-pressed': String(side === sd), onClick: () => { statSide = sd; statNr = null; renderStats(); } }, nm(sd)))),
       roster.length ? null : h('p', { class: 'set-note' }, 'Noch kein Kader für dieses Team. Unter ⚙ → „Kader“ Spieler anlegen oder aus einer Mannschaft laden. Ohne Kader zählt alles fürs Team.'),
       h('div', { class: 'row', style: { justifyContent: 'space-between' } },
-        h('span', { class: 'small dim' }, subMode ? 'Wechsel: Spieler antippen = aufs Feld / runter (grün = auf dem Feld)' : `Ausgewählt: ${sel}`),
+        h('span', { class: 'small dim' }, subMode ? 'Wechsel: Spieler antippen = aufs Feld / runter (hell = auf dem Feld)' : `Ausgewählt: ${sel}`),
         roster.length ? h('button', { class: `chip-btn${subMode ? ' on' : ''}`, onClick: () => { subMode = !subMode; renderStats(); } }, subMode ? 'Wechsel fertig' : 'Wechsel') : null),
       chips,
       subMode ? null : h('div', { class: 'st-grid' },
-        act('2 ✓', () => lg.score(side, 2, T(), statNr), 'ok'), act('2 ✗', () => lg.miss(side, 2, statNr, T())),
-        act('3 ✓', () => lg.score(side, 3, T(), statNr), 'ok'), act('3 ✗', () => lg.miss(side, 3, statNr, T())),
+        act('2 ✓', () => askSpot(lg.score(side, 2, T(), statNr)), 'ok'), act('2 ✗', () => askSpot(lg.miss(side, 2, statNr, T()))),
+        act('3 ✓', () => askSpot(lg.score(side, 3, T(), statNr)), 'ok'), act('3 ✗', () => askSpot(lg.miss(side, 3, statNr, T()))),
         act('FW ✓', () => lg.score(side, 1, T(), statNr), 'ok'), act('FW ✗', () => lg.miss(side, 1, statNr, T())),
         act('Reb O', () => lg.stat(side, 'oreb', statNr, T())), act('Reb D', () => lg.stat(side, 'dreb', statNr, T())),
         act('Assist', () => lg.stat(side, 'ast', statNr, T())), act('Steal', () => lg.stat(side, 'stl', statNr, T())),
@@ -498,7 +519,8 @@ export async function renderLive(root, id, mode = 'kamera') {
         text('awayName', 'Team 2 (Gast)', 'Gast'), color('awayColor', 'Farbe Gast')),
       h('div', { class: 'set-title' }, 'Kader (für dieses Spiel)'),
       rosterHost,
-      h('div', { class: 'set-group' }, ...toggle('askPlayer', 'Nach Punkten Spieler fragen', 'Nach +1/+2/+3 erscheinen kurz die Nummern – antippen oder ignorieren.')),
+      h('div', { class: 'set-group' }, ...toggle('askPlayer', 'Nach Punkten Spieler fragen', 'Nach +1/+2/+3 erscheinen kurz die Nummern – antippen oder ignorieren.'),
+        ...toggle('askSpot', 'Wurfort antippen', 'Nach jedem Wurf erscheint das Halbfeld – antippen, wo geworfen wurde. Daraus entstehen Wurfkarte und Heatmap.')),
       h('div', { class: 'set-title' }, 'Fernbedienung'),
       h('div', { class: 'set-group' }, h('button', { class: 'set-row', onClick: () => openRemote() }, html(ico.remote), 'Zweites Handy als Fernbedienung', h('span', { class: 'spacer' }), rc ? h('span', { class: 'dim small' }, 'aktiv') : '›')),
       h('div', { class: 'set-title' }, 'Spielname'),
@@ -574,7 +596,7 @@ export async function renderLive(root, id, mode = 'kamera') {
   // ---------- Aufbau ----------
   const rail = h('div', { class: 'lv-rail' }, homeGroup, h('div', { class: 'lv-mid' }, gearBtn, statsBtn, moreBtn), awayGroup);
   const el = h('div', { class: `live${isVideo ? ' video-mode' : ''}` },
-    video, board, recPill, rcBadge, exitBtn, hint, rail, clockBtn, more, picker,
+    video, board, recPill, rcBadge, exitBtn, hint, rail, clockBtn, more, picker, spotBox,
     isVideo ? h('div', { class: 'lv-bottom' }, vBar) : h('div', { class: 'lv-bottom' }, recBtn),
     isVideo ? pickBox : null, fileInput, sheetWrap);
   root.append(el);

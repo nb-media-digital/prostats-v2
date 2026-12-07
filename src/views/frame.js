@@ -3,8 +3,8 @@ import { recognize, addSamples, formatClock, ledMask } from '../core/digits.js';
 import { prepare, readSlots, glowMap, findSlots, refineLayout } from '../core/net.js';
 
 export const FIELD_DEFS = {
-  home: { label: 'Heim-Punkte', color: '#6EE7B7', maxDigits: 3, required: true },
-  away: { label: 'Gast-Punkte', color: '#7CC4FF', maxDigits: 3, required: true },
+  home: { label: 'Heim-Punkte', color: '#ECEDEF', maxDigits: 3, required: true },
+  away: { label: 'Gast-Punkte', color: '#8D95A3', maxDigits: 3, required: true },
   // (3 Stellen nur, wenn die Box Platz fuer eine Hunderterstelle hat – das prueft die Platzsuche)
   clock: { label: 'Spieluhr', color: '#F5B94A', maxDigits: 4, clock: true, required: false },
   period: { label: 'Viertel', color: '#C3A6FF', maxDigits: 1, required: false },
