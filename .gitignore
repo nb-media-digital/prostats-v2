@@ -7,6 +7,9 @@ __pycache__/
 *.m4v
 *.MP4
 *.MOV
+# Ausnahme: winzige künstliche Testvideos (ffmpeg-Testbild, 3 s) für tests/mp4.test.mjs – nie echte Aufnahmen hier ablegen
+!tests/fixtures/video/*.mp4
+!tests/fixtures/video/*.mov
 # Geheimnisse und persönliche Daten nie ins (öffentliche) Repo
 .env
 .env.*
