@@ -84,3 +84,34 @@ export function boardBox(fields) {
   }
   return x1 > x0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
 }
+
+/**
+ * Geometrie des Kamera-Ausgleichs (ohne Bildschirm, auch im Worker): Tafel mit Rand als Referenz (RW×RH),
+ * Suchbereich ±35 % Breite / ±60 % Höhe (SW×SH). vw/vh = Videogröße in Pixeln.
+ */
+export function stabGeometry(fields, vw, vh) {
+  const b = boardBox(fields);
+  if (!b || !vw || !vh) return null;
+  const box = { x: b.x - b.w * 0.12, y: b.y - b.h * 0.25, w: b.w * 1.24, h: b.h * 1.5 };
+  const RW = 160, RH = Math.max(16, Math.min(160, Math.round((RW * box.h * vh) / (box.w * vw))));
+  const rx = 0.35, ry = 0.6;
+  const srch = { x: box.x - box.w * rx, y: box.y - box.h * ry, w: box.w * (1 + 2 * rx), h: box.h * (1 + 2 * ry) };
+  return { box, srch, RW, RH, SW: Math.round(RW * (1 + 2 * rx)), SH: Math.round(RH * (1 + 2 * ry)) };
+}
+
+/** Verfolgt die Verschiebung: measure(Suchbild als ImageData SW×SH) → { dx, dy } (normiert, Median der letzten 3). */
+export function stabTracker(ref, geo) {
+  let last = { dx: 0, dy: 0 };
+  const hist = [];
+  return {
+    measure(img) {
+      const m = matchOffset(ref, geo.RW, geo.RH, edgeMap(img.data, geo.SW, geo.SH), geo.SW, geo.SH);
+      if (m.ratio > 0.75) return last;                         // kein eindeutiger Treffer (verdeckt) -> wie zuletzt
+      const d = { dx: (m.dx / geo.RW) * geo.box.w, dy: (m.dy / geo.RH) * geo.box.h };
+      hist.push(d); if (hist.length > 3) hist.shift();
+      const med = (k) => hist.map((x) => x[k]).sort((p, q) => p - q)[hist.length >> 1];
+      last = { dx: med('dx'), dy: med('dy'), ratio: m.ratio };
+      return last;
+    },
+  };
+}

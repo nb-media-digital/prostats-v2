@@ -148,7 +148,7 @@ export function namesForGame(roster, players) {
 /** Tafel-Teil einer Kalibrierung (für Hallen-Vorlage): ohne Spiel-eigene Daten. */
 export function boardOf(calibration) {
   if (!calibration?.fields) return null;
-  const { setup, live, wurf, ...rest } = calibration;
+  const { setup, live, wurf, pruefung, preset, ...rest } = calibration;
   return structuredClone(rest);
 }
 
@@ -156,7 +156,7 @@ export function boardOf(calibration) {
 export function withBoard(calibration, board) {
   if (!board) return calibration || {};
   const keep = {};
-  for (const k of ['setup', 'live', 'wurf']) if (calibration?.[k]) keep[k] = calibration[k];
+  for (const k of ['setup', 'live', 'wurf', 'pruefung', 'preset']) if (calibration?.[k]) keep[k] = calibration[k];
   return { ...structuredClone(board), ...keep };
 }
 
