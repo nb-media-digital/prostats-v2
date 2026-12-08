@@ -6,6 +6,7 @@ Repo: github.com/nb-media-digital/prostats-v2 (öffentlich). Jeder Push auf `mai
 ## Vor dem Arbeiten
 1. `HANDOFF.md` lesen (aktueller Stand, offene Punkte) und `CHANGELOG.md` (was zuletzt geändert wurde).
 2. Niclas arbeitet abwechselnd mit zwei Claude-Accounts. Nach jeder Version **beide Dateien aktualisieren**: neuer Eintrag oben in `CHANGELOG.md`, Stand in `HANDOFF.md`.
+3. Bei jeder Version `APP_VERSION` in `src/version.js` hochzählen (steht im Prüfbericht-Export, damit Auswertungen einer Version zugeordnet werden können).
 
 ## Regeln
 - Videos werden nie hochgeladen, keine KI-API-Schlüssel. Alles läuft im Browser.
@@ -18,6 +19,7 @@ Repo: github.com/nb-media-digital/prostats-v2 (öffentlich). Jeder Push auf `mai
 
 ## Tests
 `node tests/<name>.test.mjs` – laufen ohne Browser. `match`, `real`, `report` brauchen lokale Daten und schlagen ohne sie fehl.
+Scan-Tempo im Browser messen (alter Weg vs. schneller Scan, künstliches Tafel-Video mit Wahrheit): `tests/tools/`, Anleitung README 6.6. Beide Scan-Wege müssen funktionieren – der alte ist der Rückfall.
 
 ## Hochladen ohne Git-Zugang
 GitHub-Weboberfläche „Upload files“ je Ordner (`/upload/main/<ordner>`), angemeldet als **nb-media-digital** (in Niclas' Chrome „Browser 1“). Danach mit Prüfsummen gegen die Live-Seite vergleichen.

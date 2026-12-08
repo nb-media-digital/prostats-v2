@@ -826,3 +826,52 @@ td .gleich { color: var(--accent); } td .anders { color: var(--warn); }
 .ez-zr { grid-template-columns: 1fr 70px 70px; }
 .pcard-wrap .pcard { max-width: 360px; margin: 0 auto; }
 .head-gap { flex: 1; }
+
+/* ---------- Prüfbericht (Spiel-Auswertung, Reiter 5) ---------- */
+.pruef .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pruef .stat .v { font-size: 18px; }
+/* Spielansicht: 5 Reiter – auf schmaler Seitenspalte (Tablet) in zwei Zeilen statt abgeschnitten */
+.side-col .tabs { flex-wrap: wrap; overflow-x: visible; }
+.side-col .tabs button { flex: 1 0 auto; }
+.pr-reasons ul { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 3px; }
+.pr-reasons li { font-size: 13px; color: var(--muted); }
+.pr-reasons b { color: var(--text); }
+.pr-start { background: var(--panel2); }
+.pr-progress { height: 6px; border-radius: 3px; background: var(--panel3); overflow: hidden; }
+.pr-progress span { display: block; height: 100%; background: var(--accent); transition: width .2s; }
+.pr-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.pr-card { background: var(--panel2); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: grid; gap: 6px; }
+.pr-card.unsure { border-color: var(--warn); }
+.pr-what { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.pr-team { font-weight: 700; font-size: 16px; }
+.pr-pts { font-family: var(--display); font-size: 26px; font-weight: 700; }
+.pr-score { font-family: var(--display); font-size: 20px; color: var(--muted); margin-left: auto; }
+.pr-who { font-size: 18px; font-weight: 600; }
+.pr-flags { display: flex; flex-wrap: wrap; gap: 6px; }
+.pr-verdict { color: var(--muted); }
+.pr-answers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.pr-answers .btn, .pr-grid .btn { min-height: 64px; white-space: normal; text-align: center; line-height: 1.2; }
+.pr-answers .btn.ok.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.pr-answers .btn.bad { color: var(--bad); }
+.pr-answers .btn.bad.on { background: var(--bad); color: #fff; border-color: var(--bad); }
+.pr-answers .btn.on { border-color: var(--accent); }
+.pr-sub { display: grid; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
+.pr-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.pr-nrs { display: flex; flex-wrap: wrap; gap: 6px; }
+.pr-nrs .btn { min-width: 58px; min-height: 52px; font-size: 16px; font-weight: 700; }
+.pr-nrs .btn.on { border-color: var(--accent); }
+.pr-nr { width: 96px; font-size: 18px; }
+.pr-nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.pr-nav .btn { flex: 1 1 auto; min-height: 48px; }
+.pruef kbd, .pr-answers kbd, .pr-grid kbd { font: 600 11px/1 var(--mono, ui-monospace, monospace); padding: 3px 5px; border-radius: 5px; border: 1px solid var(--line2); color: var(--muted); }
+@media (pointer: coarse) { .pruef kbd { display: none; } }
+@media (max-width: 760px) {
+  .pruef .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pr-answers { grid-template-columns: 1fr; }
+}
+
+/* ---------- Scan: Messung je Phase ---------- */
+.scan-measure .card { background: var(--panel2); margin: 0; }
+.measure-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.measure-table td { padding: 3px 4px; border-bottom: 1px solid var(--line); }
+.measure-table td.num { text-align: right; width: 70px; }
