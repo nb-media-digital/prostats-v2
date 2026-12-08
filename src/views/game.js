@@ -6,6 +6,7 @@ import { calibratePanel } from './calibrate.js';
 import { scanPanel } from './scan.js';
 import { reportPanel } from './report.js';
 import { eventsPanel } from './events.js';
+import { pruefPanel } from './pruefung.js';
 
 import { fileCache } from '../core/files.js';
 
@@ -104,6 +105,7 @@ export async function renderGame(root, id) {
     queue: null,
     redraw: () => drawOverlay(),
     refreshTabs: () => renderTabs(),
+    showTab: (key) => { if (key !== active) { active = key; renderTabs(); showPanel(); } },
   };
 
   function loadFile(file) {
@@ -255,6 +257,7 @@ export async function renderGame(root, id) {
     ['scan', 'Scan', () => store.progressOf(game).scan > 0],
     ['report', 'Spielbericht', () => store.progressOf(game).report],
     ['events', 'Körbe', () => store.progressOf(game).events > 0],
+    ['pruef', 'Prüfbericht', () => (game.events || []).some((r) => r.pruefung?.v)],
   ];
   const pg = store.progressOf(game);
   let active = pg.scan || (pg.mode !== 'auto' && pg.events) ? 'events' : pg.mode !== 'auto' ? 'report' : 'calib';
@@ -272,7 +275,7 @@ export async function renderGame(root, id) {
     if (panel?.destroy) panel.destroy();
     ctx.draw = null; stage.classList.remove('drawing'); drawOverlay();
     clear(panelHost);
-    const make = { calib: calibratePanel, scan: scanPanel, report: reportPanel, events: eventsPanel }[active];
+    const make = { calib: calibratePanel, scan: scanPanel, report: reportPanel, events: eventsPanel, pruef: pruefPanel }[active];
     panel = make(ctx);
     panelHost.append(panel.el);
   }

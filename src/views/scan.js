@@ -1,11 +1,18 @@
 // Schritt 2: Das ganze Video durchgehen und die Anzeigetafel in festen Abstaenden ablesen.
-// Laeuft lokal im Browser: das Video spielt mit bis zu 16-facher Geschwindigkeit, du siehst den Stand live.
+// Laeuft lokal im Browser. Zwei Wege: schneller Scan (WebCodecs, scanfast.js: Bilder direkt dekodieren, in Workern lesen)
+// oder – wenn das nicht geht – der alte Weg: das Video spielt mit bis zu 16-facher Geschwindigkeit, du siehst den Stand live.
 import { h, clear, toast, fmtTime, parseTime, download, csvCell } from '../ui/dom.js';
 import { createReader, seekTo, createStabilizer } from './frame.js';
 import { scoreChanges, analyse, readValue, accuracy, verlauf } from '../core/timeline.js';
 import { scoreOpts } from '../core/gameopts.js';
 import { loadPaddle, paddleRead } from '../core/paddle.js';
 import { correctionCard, exportTraining } from './correct.js';
+import { probeVideo } from '../core/wcscan.js';
+import { phaseTimer } from '../core/scanplan.js';
+import { fastScan } from './scanfast.js';
+
+/** Namen der Messphasen (Anzeige). */
+const PHASEN = { laden: 'Laden', grob: 'Grobdurchgang (Schlüsselbilder)', fein: 'Feindurchgang (±3 s um Änderungen)', zweit: 'PaddleOCR', zweit_rechenzeit: 'PaddleOCR (parallel zum Lesen)', lesen: 'Abspielen + Lesen', nachlesen: 'Lücken nachlesen', verlauf: 'Verlauf berechnen' };
 
 /** Uhr-Ablesung lesbar machen: "x915" -> 9:15, "552x" -> 55.2 (letzte Minute) */
 function rawClock(raw) {
@@ -43,6 +50,28 @@ export function scanPanel(ctx) {
   const stabLabel = h('label', { class: 'row small', style: { gap: '6px' }, title: 'Verrutscht das Stativ, sucht die App die Tafel im Bild und verschiebt die Felder mit.' },
     stabBox, 'Kamera-Bewegung ausgleichen (Stativ verrutscht)');
   trackSel.addEventListener('change', () => { try { localStorage.setItem('ps2:tracks', trackSel.value); } catch { /* egal */ } });
+  // Schneller Scan (WebCodecs): Bilder per Hardware dekodieren, nur Schlüsselbilder + Stellen mit Änderungen lesen
+  const fastBox = h('input', { type: 'checkbox', checked: localStorage.getItem('ps2:fast') !== '0',
+    onChange: () => { try { localStorage.setItem('ps2:fast', fastBox.checked ? '1' : '0'); } catch { /* egal */ } updateWay(); } });
+  const fastLabel = h('label', { class: 'row small', style: { gap: '6px' }, title: 'Dekodiert das Video direkt (Hardware, WebCodecs) statt es abzuspielen. Liest erst die Schlüsselbilder, dann jedes Bild ±3 s um jede Änderung.' },
+    fastBox, 'Schneller Scan (WebCodecs, Hardware-Dekodierung)');
+  const wayLine = h('div', { class: 'small muted scan-way' });
+  const measureBox = h('div', { class: 'scan-measure' });
+  async function updateWay() {
+    clear(wayLine);
+    if (!ctx.file) return;
+    const pr = await probeVideo(ctx.file);
+    clear(wayLine);
+    const i = pr.info;
+    const vid = i ? `${i.codec} ${i.breite}×${i.hoehe}, ${String(i.fps).replace('.', ',')} Bilder/s, Schlüsselbild alle ${String(i.schluesselbild_abstand_s).replace('.', ',')} s` : '';
+    trackSel.style.display = fastBox.checked && pr.ok ? 'none' : '';
+    if (!fastBox.checked) { wayLine.append(`Alter Weg (Video abspielen). ${vid}`); return; }
+    if (pr.ok) { wayLine.append(h('b', {}, 'Schneller Scan möglich'), ` · ${vid}${pr.hw ? ' · Hardware' : ''}`); return; }
+    wayLine.append(h('span', { style: { color: 'var(--warn)' } }, `Schneller Scan nicht möglich: ${pr.reason}. Es läuft der alte Weg (Video abspielen).`), vid ? ` ${vid}.` : '',
+      pr.hint ? h('div', {}, `Tipp: ${pr.hint}.`) : null);
+  }
+  // auch bei Videos, die der Browser nicht abspielen kann (z. B. HEVC): Weg und Tipp sofort zeigen
+  for (const ev of ['loadstart', 'loadedmetadata', 'error']) ctx.video.addEventListener(ev, updateWay);
 
   const bar = h('div');
   const progress = h('div', { class: 'progress' }, bar);
@@ -59,12 +88,13 @@ export function scanPanel(ctx) {
 
   const el = h('div', { class: 'panel' },
     h('h2', {}, 'Video scannen'),
-    h('p', { class: 'hint' }, 'Der Scan liest die Anzeigetafel in festen Abständen ab und merkt sich jede Änderung des Spielstands. Alles läuft auf deinem Rechner, ohne Upload und ohne KI-Kosten. Das Video läuft dabei sichtbar mit 16-facher Geschwindigkeit, mit mehreren Spuren gleichzeitig (32× bis 64×). Bei 2 Stunden Video und 4 Spuren sind das etwa 2–4 Minuten, je nach Rechner. Du kannst pausieren und später fortsetzen.'),
+    h('p', { class: 'hint' }, 'Der Scan liest die Anzeigetafel ab und merkt sich jede Änderung des Spielstands. Alles läuft auf deinem Rechner, ohne Upload und ohne KI-Kosten. Schneller Scan: Das Video wird direkt dekodiert (Hardware) und in mehreren Rechenkernen gleichzeitig gelesen – erst ein Bild pro Sekunde (Schlüsselbilder), dann ±3 s um jede Änderung von Punkten, Uhr und Viertel im eingestellten Abstand. Geht das nicht (z. B. HEVC ohne Unterstützung), spielt die App das Video wie bisher schnell ab. Du kannst pausieren und später fortsetzen.'),
     h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Von'), fromInput, h('span', { class: 'small muted' }, 'bis'), toInput, stepSel, trackSel),
+    h('div', { class: 'row' }, fastLabel), wayLine,
     h('div', { class: 'row' }, paddleLabel),
     h('div', { class: 'row' }, stabLabel),
     h('div', { class: 'row' }, startBtn, resumeBtn, stopBtn),
-    progress, status, live, oldHint, stats,
+    progress, status, live, measureBox, oldHint, stats,
     h('h3', {}, 'Spielstand-Verlauf'),
     nowBox,
     chart,
@@ -126,10 +156,17 @@ export function scanPanel(ctx) {
     return out.filter((x) => x.length);
   }
 
-  async function start(resume) {
+  async function start(resume, { forceOld = false, asked = false } = {}) {
     if (running || !check()) return;
     const prev = game.scan;
-    if (!resume && prev?.samples?.length && !confirm('Vorhandenen Scan verwerfen und neu starten?')) return;
+    if (!resume && !asked && prev?.samples?.length && !confirm('Vorhandenen Scan verwerfen und neu starten?')) return;
+    // Weg wählen: schnell (WebCodecs), wenn möglich – beim Fortsetzen derselbe Weg wie vorher
+    const pr = await probeVideo(ctx.file);
+    const fastOk = !forceOld && fastBox.checked && pr.ok;
+    if (resume ? prev?.weg === 'webcodecs' && fastOk : fastOk) return startFast(resume, pr);
+    if (!forceOld && fastBox.checked && !pr.ok) toast(`Schneller Scan nicht möglich: ${pr.reason}. Es läuft der alte Weg.${pr.hint ? ` Tipp: ${pr.hint}.` : ''}`, 'info');
+    const timer = phaseTimer();
+    timer.start('laden');
     const video = ctx.video, duration = video.duration;
     const step = resume && prev ? prev.step : Number(stepSel.value);
     const from = resume && prev ? prev.from : Math.max(0, parseTime(fromInput.value) ?? 0);
@@ -143,6 +180,14 @@ export function scanPanel(ctx) {
     const totalTodo = todo.reduce((s, [a, b]) => s + (b - a), 0);
 
     running = true; stopFlag = false; updateButtons();
+    // Scan-Dauer messen (Prüfbericht): jeder Lauf von Start bis Ende, auch Pausieren/Fortsetzen
+    const runStart = Date.now();
+    const prevRuns = resume && prev?.runs ? prev.runs : [];
+    const runInfo = () => ({
+      ab: new Date(runStart).toISOString(), ms: Date.now() - runStart, video_s: Math.round(processed),
+      spuren: tracks?.length || 1, ausgleich: !!stab, zweitmeinung: !!paddle,
+      aufloesung: video.videoWidth ? [video.videoWidth, video.videoHeight] : null, schritt_s: step,
+    });
     const calibration = structuredClone(game.calibration);
     const t0 = performance.now();
     let lastSave = performance.now(), lastSmooth = 0, smooth = null, processed = 0;
@@ -172,7 +217,9 @@ export function scanPanel(ctx) {
       try {
         while (pq.length && !stopFlag) {
           const job = pq.pop();                     // neueste zuerst (passt zur Live-Anzeige)
+          const tp = performance.now();
           try { const q = await paddleRead(job.img); if (q.txt) job.smp[5][job.short] = `${q.txt}|${q.conf.toFixed(2)}`; pDone++; } catch { /* einzelne Fehler egal */ }
+          timer.add('zweit_rechenzeit', performance.now() - tp);
         }
       } finally { pumping = false; }
     }
@@ -229,7 +276,7 @@ export function scanPanel(ctx) {
     const remaining = () => tracks.flatMap((tr) => tr.chunks.length ? [[tr.pos, tr.chunks[0][1]], ...tr.chunks.slice(1)] : []).filter(([a, b]) => b - a > step * 0.5);
     const saver = setInterval(() => {                       // Zwischenstand sichern (Fortsetzen moeglich)
       if (!running) return;
-      ctx.save({ scan: { step, from, to, samples: sorted(), todo: remaining() } });
+      ctx.save({ scan: { step, from, to, samples: sorted(), todo: remaining(), runs: [...prevRuns, { ...runInfo(), offen: true }] } });
       renderResult();
     }, 15000);
 
@@ -274,21 +321,27 @@ export function scanPanel(ctx) {
       }
     }
 
+    let missCount = 0, reread = 0;
     try {
       video.pause(); video.muted = true;
+      timer.start('lesen');
       await Promise.all(tracks.map(runTrack));
+      timer.start('nachlesen');
       // Luecken (ausgefallene Bilder) gezielt nachlesen
       if (!stopFlag && fast) {
         const ts = sorted().map((x) => x[0]);
         const miss = [];
         for (let i = 1; i < ts.length; i++) for (let t = ts[i - 1] + step; t < ts[i] - step * 0.5; t += step) miss.push(t);
+        missCount = miss.length;
         let k = 0;
         for (const t of miss) {
           if (stopFlag) break;
           await seekTo(video, t); onSample(tracks[0], t);
           if (++k % 10 === 0) status.textContent = `Lücken nachlesen: ${k} von ${miss.length}`;
         }
+        reread = k;
       }
+      timer.start('zweit');
       // Zweitmeinung fuer die restlichen unsicheren Stellen abwarten
       while (paddle && !stopFlag && (pq.length || pumping)) {
         status.textContent = `Zweitmeinung (PaddleOCR): noch ${pq.length} unsichere Stellen …`;
@@ -304,10 +357,85 @@ export function scanPanel(ctx) {
     strip.remove();
     const left = remaining();
     const finished = !left.length;
-    ctx.save({ scan: { step, from, to, samples: sorted(), todo: left, doneUntil: finished ? to : undefined, finished } }, true);
+    const final = sorted();
+    timer.start('verlauf');
+    try { if (final.length) { scoreChanges(final, scoreOpts(game)); analyse(final, scoreOpts(game)); } } catch { /* Messung egal */ }
+    const phasen = timer.result();
+    const run = { ...runInfo(), weg: 'video', phasen };
+    const scanStats = {
+      weg: 'video', phasen_ms: phasen, gesamt_ms: run.ms, tempo: run.ms ? Math.round(((to - from) / (run.ms / 1000)) * 10) / 10 : null,
+      ablesungen: final.length, ausgefallen: missCount, nachgelesen: reread, zweit_aufrufe: pDone, zweit_warteschlange_max: 6000,
+      spuren: tracks.length, kamera_ausgleich: !!stab, video: pr.info || null,
+    };
+    ctx.save({ scan: { weg: 'video', step, from, to, samples: final, todo: left, doneUntil: finished ? to : undefined, finished, runs: [...prevRuns, run], stats: scanStats } }, true);
     running = false;
-    updateButtons(); renderResult(); ctx.refreshTabs();
+    updateButtons(); renderResult(); renderMeasure(); ctx.refreshTabs();
     toast(stopFlag ? 'Scan pausiert und gesichert.' : `Scan fertig.${pDone ? ` Zweitmeinung an ${pDone} unsicheren Stellen.` : ''}`, 'ok');
+  }
+
+  /** Schneller Scan (WebCodecs). Bei einem Fehler unterwegs: Hinweis und alter Weg. */
+  async function startFast(resume, pr) {
+    const prev = game.scan;
+    const video = ctx.video, duration = video.duration;
+    const step = resume && prev ? prev.step : Number(stepSel.value);
+    const from = resume && prev ? prev.from : Math.max(0, parseTime(fromInput.value) ?? 0);
+    const to = resume && prev ? prev.to : Math.min(duration, parseTime(toInput.value) || duration);
+    running = true; stopFlag = false; updateButtons();
+    const timer = phaseTimer();
+    const runStart = Date.now();
+    const prevRuns = resume && prev?.runs ? prev.runs : [];
+    const calibration = structuredClone(game.calibration);
+    video.pause();
+    const report = (txt, frac) => { status.textContent = txt; bar.style.width = `${Math.min(100, Math.max(0, frac * 100)).toFixed(1)}%`; };
+    report('Schneller Scan startet …', 0);
+    let res;
+    try {
+      res = await fastScan({
+        ctx, probe: pr, calibration, from, to, step, resume, prev, timer, report,
+        useStab: stabBox.checked, usePaddle: paddleBox.checked, shouldStop: () => stopFlag,
+        save: (part) => ctx.save({ scan: { weg: 'webcodecs', step, from, to, finished: false, runs: prevRuns, ...part } }),
+      });
+    } catch (err) {
+      running = false; updateButtons();
+      toast(`Schneller Scan abgebrochen (${err.message}). Es läuft der alte Weg.`, 'err');
+      return start(false, { forceOld: true, asked: true });
+    }
+    const phasen = timer.result();
+    const ms = Date.now() - runStart;
+    const run = { ab: new Date(runStart).toISOString(), ms, weg: 'webcodecs', video_s: Math.round(to - from), phasen, spuren: res.stats.worker, ausgleich: res.stats.kamera_ausgleich, zweitmeinung: !!res.stats.zweit_aufrufe, aufloesung: pr.info ? [pr.info.breite, pr.info.hoehe] : null, schritt_s: step };
+    const runs = [...prevRuns, run];
+    const totalMs = runs.filter((r) => r.weg === 'webcodecs').reduce((s, r) => s + (r.ms || 0), 0);
+    const scanStats = { ...res.stats, phasen_ms: phasen, gesamt_ms: ms, tempo: res.finished && totalMs ? Math.round(((to - from) / (totalMs / 1000)) * 10) / 10 : null };
+    ctx.save({ scan: { weg: 'webcodecs', step, from, to, samples: res.samples, finished: res.finished, phase: res.phase, todo: res.todo, fein: res.fein, doneUntil: res.finished ? to : undefined, runs, stats: scanStats } }, true);
+    running = false;
+    updateButtons(); renderResult(); renderMeasure(); ctx.refreshTabs();
+    toast(res.finished ? `Scan fertig in ${fmtTime(totalMs / 1000)}${scanStats.tempo ? ` (${scanStats.tempo}× Echtzeit)` : ''}.` : 'Scan pausiert und gesichert.', 'ok');
+  }
+
+  /** Messung des letzten Scans: Zeit je Phase, Zähler, Video-Daten. */
+  function renderMeasure() {
+    clear(measureBox);
+    const st = game.scan?.stats;
+    if (!st?.phasen_ms) return;
+    const tot = Object.entries(st.phasen_ms).filter(([k]) => k !== 'zweit_rechenzeit').reduce((s, [, v]) => s + v, 0) || 1;
+    const sec = (ms) => `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0).replace('.', ',')} s`;
+    const v = st.video || {};
+    const facts = [
+      st.ablesungen != null ? `${st.ablesungen} Ablesungen` : null,
+      st.grob_bilder != null ? `Grob ${st.grob_gelesen ?? st.grob_bilder} gelesen / ${st.grob_dekodiert ?? '–'} dekodiert (${st.grob_modus === 'schluessel' ? 'Schlüsselbilder' : '1 pro Sekunde'})` : null,
+      st.fein_bilder != null ? `Fein ${st.fein_gelesen ?? st.fein_bilder} gelesen / ${st.fein_dekodiert ?? '–'} dekodiert in ${st.fein_fenster} Stellen (${st.fein_sekunden} s; Anlass Punkte ${st.fein_anlass?.punkte ?? 0}, Uhr ${st.fein_anlass?.uhr ?? 0}, Viertel ${st.fein_anlass?.viertel ?? 0})` : null,
+      st.ausgefallen != null ? `ausgefallene Bilder ${st.ausgefallen}, nachgelesen ${st.nachgelesen}` : null,
+      st.zweit_aufrufe != null ? `PaddleOCR-Aufrufe ${st.zweit_aufrufe}` : null,
+      st.worker ? `${st.worker} Worker, ${st.decoder} Decoder${st.hw ? ', Hardware' : ''}` : st.spuren ? `${st.spuren} Spuren` : null,
+      st.lesefehler ? `Lesefehler ${st.lesefehler}` : null,
+    ].filter(Boolean);
+    measureBox.append(h('details', { class: 'card faq', open: true },
+      h('summary', {}, `Messung: ${st.weg === 'webcodecs' ? 'schneller Scan' : 'alter Weg'} · ${sec(st.gesamt_ms || tot)}${st.tempo ? ` · ${String(st.tempo).replace('.', ',')}× Echtzeit` : ''}`),
+      h('div', { class: 'faq-body stack' },
+        h('table', { class: 'measure-table' }, h('tbody', {},
+          ...Object.entries(st.phasen_ms).map(([k, ms]) => h('tr', {}, h('td', {}, PHASEN[k] || k), h('td', { class: 'num' }, sec(ms)), h('td', { class: 'num dim' }, k === 'zweit_rechenzeit' ? '' : `${Math.round((ms / tot) * 100)} %`))))),
+        h('p', { class: 'small muted', style: { margin: 0 } }, facts.join(' · ')),
+        v.codec ? h('p', { class: 'small muted', style: { margin: 0 } }, `Video: ${v.codec}${v.codec_string ? ` (${v.codec_string})` : ''}, ${v.breite}×${v.hoehe}, ${String(v.fps).replace('.', ',')} Bilder/s, ${v.dauer_s ? fmtTime(v.dauer_s) : ''}, Schlüsselbild alle ${String(v.schluesselbild_abstand_s).replace('.', ',')} s (längster Abstand ${String(v.schluesselbild_max_s).replace('.', ',')} s)`) : null)));
   }
 
   function updateButtons() {
@@ -315,7 +443,10 @@ export function scanPanel(ctx) {
     startBtn.disabled = running;
     resumeBtn.style.display = !running && s?.samples?.length && !s.finished ? '' : 'none';
     stopBtn.style.display = running ? '' : 'none';
-    if (!running && s) {
+    if (!running && s && s.weg === 'webcodecs' && !s.finished) {
+      bar.style.width = s.phase === 'grob' ? '30%' : '75%';
+      status.textContent = `Pausiert im ${s.phase === 'grob' ? 'Grobdurchgang' : s.phase === 'fein' ? 'Feindurchgang' : 'letzten Schritt'} – „Fortsetzen“ macht dort weiter.`;
+    } else if (!running && s) {
       const open = s.finished ? 0 : s.todo ? s.todo.reduce((a, [x, y]) => a + (y - x), 0) : s.to - (s.doneUntil ?? s.from);
       bar.style.width = `${Math.min(100, (1 - open / ((s.to - s.from) || 1)) * 100)}%`;
       status.textContent = s.finished ? `Fertig: ${s.samples.length} Ablesungen von ${fmtTime(s.from)} bis ${fmtTime(s.to)}.` : `Pausiert, noch ${fmtTime(open)} Video offen.`;
@@ -453,9 +584,10 @@ export function scanPanel(ctx) {
       h('div', { class: 'now-item' }, h('div', { class: 'l' }, 'Viertel'), h('div', { class: 'v num' }, a.period[lo] ?? '–')),
       ...(fh !== null || fa !== null ? [h('div', { class: 'now-item' }, h('div', { class: 'l' }, `Teamfouls ${game.heim || 'Heim'} : ${game.gast || 'Gast'}`), h('div', { class: 'v num' }, foul(fh), ' : ', foul(fa)))] : []));
   }
+  renderMeasure(); updateWay();
   const off = ctx.onFrame(() => { const opts = scoreOpts(game); drawChart(game.scan?.samples?.length ? scoreChanges(game.scan.samples, opts) : null); renderNow(); });
 
   updateButtons();
   requestAnimationFrame(renderResult);
-  return { el, destroy() { stopFlag = true; off(); } };
+  return { el, destroy() { stopFlag = true; off(); for (const ev of ['loadstart', 'loadedmetadata', 'error']) ctx.video.removeEventListener(ev, updateWay); } };
 }

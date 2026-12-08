@@ -386,7 +386,7 @@ export function calibratePanel(ctx) {
         h('p', { class: 'hint', style: { margin: 0 } }, nf ? `In der Halle gespeichert: ${nf} Felder.` : 'Für diese Halle ist noch keine Tafel gespeichert.'),
         h('div', { class: 'row' },
           h('button', { class: 'btn primary', onClick: () => saveToHall(hall) }, nf ? 'Halle mit dieser Tafel aktualisieren' : 'In Halle speichern'),
-          nf ? h('button', { class: 'btn', onClick: () => { ctx.save({ calibration: withBoard(calib(), hall.board) }); ctx.redraw(); ctx.refreshTabs(); render(); toast(`Tafel aus „${hall.name}“ geladen.`, 'ok'); } }, 'Aus Halle laden') : null));
+          nf ? h('button', { class: 'btn', onClick: () => { ctx.save({ calibration: { ...withBoard(calib(), hall.board), preset: { name: hall.name, quelle: 'halle' } } }); ctx.redraw(); ctx.refreshTabs(); render(); toast(`Tafel aus „${hall.name}“ geladen.`, 'ok'); } }, 'Aus Halle laden') : null));
     } else if (halls.length) {
       const hs = h('select', { 'aria-label': 'Halle' }, ...halls.map((x) => h('option', { value: x.id }, x.name)));
       hallBox.append(h('h3', {}, 'In einer Halle speichern'),
@@ -402,7 +402,7 @@ export function calibratePanel(ctx) {
       h('div', { class: 'row' }, sel, h('button', { class: 'btn', onClick: () => {
         const p = presets.find((x) => x.id === sel.value);
         if (!p) return;
-        ctx.save({ calibration: withBoard(calib(), p.calibration) }); ctx.redraw(); ctx.refreshTabs(); render();
+        ctx.save({ calibration: { ...withBoard(calib(), p.calibration), preset: { name: p.name, quelle: 'vorlage' } } }); ctx.redraw(); ctx.refreshTabs(); render();
         toast(`Vorlage „${p.name}“ geladen.`, 'ok');
       } }, 'Laden')),
       h('div', { class: 'row' }, name, h('button', { class: 'btn', onClick: async () => {

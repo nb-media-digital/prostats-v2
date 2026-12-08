@@ -78,6 +78,7 @@ export function renderHelp(root, session) {
     details('Kostet das etwas?', h('p', {}, 'Nein. Alle Erkennung läuft auf deinem Gerät, es gibt keine KI-Kosten.')),
     details('Werden meine Videos hochgeladen?', h('p', {}, 'Nein, nie. Gespeichert werden nur Spieldaten (ein paar KB).')),
     details('Ich finde mein Spiel nicht mehr.', h('p', {}, 'Spiele stehen unter „Spiele“ (nach Mannschaft gruppiert, mit Suche), Trainings unter „Würfe“ und beim Spieler. Oben gibt es die Suche über Spieler, Spiele und Gegner. Bist du mit demselben Konto angemeldet?')),
+    details('Der Scan eines Spielvideos dauert lange.', h('p', {}, 'Im Reiter „Scan“ steht über dem Start, welcher Weg läuft. „Schneller Scan möglich“ = das Video wird direkt dekodiert (Chrome, H.264 oder HEVC mit Hardware-Unterstützung) – ein ganzes Spiel dauert dann wenige Minuten. Steht dort „alter Weg“, wird das Video schnell abgespielt (deutlich langsamer). Am iPhone hilft dann: Einstellungen > Kamera > Formate „Maximale Kompatibilität“ (H.264). Nach dem Scan zeigt „Messung“, wie lange jeder Schritt gebraucht hat.')),
     details('Die Erkennung liegt falsch.', h('p', {}, 'Alles lässt sich korrigieren: Stand an der Stelle eintragen (Automatik), Aktion löschen (Mitzählen), Wurf umdrehen (Wurftraining). Die Tafel-Erkennung lernt aus Korrekturen.')),
     h('div', { class: 'row' }, resetIntro));
   return {};

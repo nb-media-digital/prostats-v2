@@ -28,7 +28,7 @@ export function eventsPanel(ctx) {
 
   function runMatch() {
     if (!game.scan?.samples?.length) return toast('Bitte zuerst das Video scannen.', 'err');
-    if (game.events?.some((e) => e.edited) && !confirm('Neu abgleichen überschreibt deine Korrekturen. Fortfahren?')) return;
+    if (game.events?.some((e) => e.edited || e.pruefung) && !confirm('Neu abgleichen überschreibt deine Korrekturen und die Ergebnisse der Schnellprüfung. Fortfahren?')) return;
     // Mit Spielbericht: nur Staende, die es laut Bericht wirklich gab, sind moeglich
     const opts = scoreOpts(game);
     const changes = scoreChanges(game.scan.samples, opts);
