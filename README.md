@@ -35,8 +35,9 @@ Drei Grundsätze gelten für jede Funktion:
 
 | Bereich | Was es macht | Reifegrad | Woran geprüft |
 |---|---|---|---|
-| **Anzeigetafel auslesen** (automatisch) | Liest Punkte, Spieluhr, Viertel und Teamfouls aus dem Spielvideo, macht daraus einen sauberen Spielverlauf | ✅ | Echter Hallen-Clip (175 s): Heim 100 %, Gast 98–100 %, Uhr ~99 % sekundengenau, alle Körbe gefunden. Simuliertes Spiel mit Auszeit-Zählern, dunkler Tafel, Korrekturen, verschobener Kamera: Punkte 98–100 %, echte Spielzeit 97–99 % (±1 s), Auszeiten fast alle, Korrekturen erkannt, keine falschen Rücksprünge. Verlaufs-Liste (CSV/JSON) zum Synchronisieren |
+| **Anzeigetafel auslesen** (automatisch) | Liest Punkte, Spieluhr, Viertel und Teamfouls aus dem Spielvideo, macht daraus einen sauberen Spielverlauf | 🟡 | **Am ersten ganzen echten Spiel (08.12.) gescheitert:** 1. Viertel fehlte, vieles falsch, zu langsam. Bleibt 🟡, bis ein ganzes echtes Spiel bestanden hat (Messung mit dem Tafel-Testpaket, [6.6](#66-scan-tempo-messung-alt-vs-neu)). Bisher: echter Hallen-Clip (175 s): Heim 100 %, Gast 98–100 %, Uhr ~99 % sekundengenau, alle Körbe gefunden. Simuliertes Spiel mit Auszeit-Zählern, dunkler Tafel, Korrekturen, verschobener Kamera: Punkte 98–100 %, echte Spielzeit 97–99 % (±1 s), Auszeiten fast alle, Korrekturen erkannt, keine falschen Rücksprünge. Verlaufs-Liste (CSV/JSON) zum Synchronisieren |
 | **Schneller Scan (WebCodecs)** | Video direkt dekodieren (Hardware), nur die Tafel ausschneiden, in mehreren Rechenkernen lesen: erst Schlüsselbilder bzw. 1 Bild/s, dann ±3 s um jede Änderung; PaddleOCR nur an unsicheren Stellen (max. 150); Messung je Phase; Rückfall auf den alten Weg mit iPhone-Tipp | 🟡 | Künstliche Tafel-Videos in Chrome (2 Rechenkerne, ohne Hardware-Dekodierung): 1,6- bis 3,3-mal schneller als der alte Weg (4 min → 28 s, 10 min → 22–36 s), Genauigkeit 100 % (alt 99,6–99,9 %), auch gedrehte Videos, Pausieren/Fortsetzen. Tabelle in [6.6](#66-scan-tempo-messung-alt-vs-neu). **Messung am echten 1-h-Video auf dem M5 steht aus** |
+| **Tafel-Testpaket** (Export) | ZIP aus dem Reiter Scan: je Feld 2 Bilder/s genau die Ausschnitte, die der Scan liest, 10 Flimmer-Serien à 8 Bilder, Ablesung der App, Feld-Boxen, letzter Scan, Bericht ohne Namen – zum Messen an echten Spielen (`tests/tools/echtmessung.mjs`) | 🟡 | Am echten Clip (175 s) im Browser: schneller Weg 16 s, alter Weg 134 s, 2 MB (≈ 40 MB/h); Messung des Pakets = Messung im Browser. Erstes ganzes Spiel steht aus |
 | **Tafel vor dem Scan prüfen** | Nach „Ganze Tafel markieren“: Spielbeginn finden (Uhr läuft von der vollen Länge, 0:0; Aufwärmen wird übersprungen), Heim/Gast/Uhr an 3 Stellen bestätigen oder beibringen (Scan erst danach), Lage der Tafel alle 2 min prüfen → Kamerabewegung melden, ab dort eigene Felder; Gegenprobe für Ziffernplätze; 60-s-Probe vor dem großen Scan; Lücken stehen im Ergebnis („Viertel 1: Tafel nicht lesbar von … bis …“) | 🟡 | `tafel.test.mjs` (künstliche Verläufe: Ausreißer, Aufwärmen mit Vorspiel-Stand, unlesbares Viertel, Kamerasprung, Loch im Scan). Im Browser mit künstlichem 15-min-Video (Aufwärmen + Kamerasprung): Spielbeginn auf die Sekunde, Sprung gemeldet, Stand 100 % (schnell) / 99,7 % (alt). **Echtes Spielvideo steht aus** – Anlass war der erste echte Test, bei dem das erste Viertel fehlte |
 | Ziffern-Netz | Eigenes kleines neuronales Netz für LED-Ziffern, lernt Korrekturen der eigenen Tafel | ✅ | Validierung 98,3 %; 297/300 künstliche Ziffern |
 | PaddleOCR-Zweitmeinung | Großes fertiges Texterkennungs-Modell für unsichere Stellen | ✅ | Im Browser unter den Sicherheitsregeln geprüft |
@@ -181,6 +182,16 @@ ProStats wird zur Basketball-Analyse-App für Amateurvereine: Video rein, Statis
 
 ### Als Nächstes (kurzfristig)
 
+**Laufende Runde: Tafel-Erkennung an echten Spielen** – Ziel: Video + Spielbericht laden, Start drücken, jeder Korb hat die richtige Videozeit und den richtigen Spieler; was unsicher ist, fragt die App gezielt (höchstens 10 Fragen pro Spiel). Abnahme an mindestens 2 echten Spielen (eines auswärts): Körbe ≥ 98 % richtig, ≤ 10 Fragen, 1 h Video in ≤ 2 min am M5 Pro inkl. Abgleich.
+- Phase 0 – Tafel-Testpaket + Messlatte an echten Daten ✅ (Export, Messskript; Messlatte am Clip, ganzes Spiel wartet auf das Paket)
+- Phase 1 – Abgleich mit dem Spielbericht über die Korb-Folge (gemeinsamer Viterbi über Index k statt Heim/Gast getrennt) · Abnahme ≥ 98 % Körbe auf ±3 s
+- Phase 2 – Neuer Ziffern-Leser für ganze Felder (kleines CNN/CRNN, ONNX im Lese-Worker), Mehrbild-Lesen · Abnahme Heim/Gast ≥ 97 %, Uhr ≥ 95 % je Bild
+- Phase 3 – Fragen statt raten (≤ 10 Fragen, Antworten als Anker + Trainingsbeispiel je Halle)
+- Phase 4 – Optionale KI-Hilfe über eine Supabase Edge Function (nur Tafel-Ausschnitte, abschaltbar, Deckel je Spiel/Tag)
+- Phase 5 – Ein Ablauf statt fünf Reiter
+
+Danach / daneben:
+
 1. **Wurftraining in der Halle testen** – am besten ein 20-sekündiges Wurfvideo vom Stativ als Testdatei. Danach Toleranzen und Ballfarbe für echtes Hallenlicht einstellen.
 2. **Schnellen Scan am echten 1-h-Video messen** (M5 Pro, Chrome) und die Zeile in [6.6](#66-scan-tempo-messung-alt-vs-neu) ausfüllen. Für Mehrbild-Lesen (Prompt 07) liest der Feindurchgang mit `FEIN_ALLE_LESEN` (`src/core/scanplan.js`) jedes Bild.
 3. **Ein echtes Spiel komplett auswerten** (Scan + Bericht + Körbe) mit dem **Prüfbericht** messen und `pruefbericht.json` auswerten. Die eigentliche Frage danach: Werden die Clips im Training wirklich benutzt?
@@ -263,6 +274,8 @@ src/core/   (Logik ohne Oberfläche, mit node testbar)
   shotgeo.js                  Entfernung Werfer–Korb aus Ring- und Körpergröße
   gamestats.js                Eine Spiel-Statistik für alle Quellen: Zonen, Würfe, Fünfer, Saison je Spieler
   pruefung.js                 Prüfbericht je Spiel: Kennzahlen der Kette, Reihenfolge der Schnellprüfung, Quote, Export ohne Namen
+  testpaket.js                Tafel-Testpaket: Zeitraster, Flimmer-Serien, Kachel-Blätter, paket.json, Bericht ohne Namen
+  zip.js                      ZIP schreiben/lesen ohne Bibliothek (für das Tafel-Testpaket)
   motionball.js               Ball über Bewegung + Farbe, Wackel-Ausgleich
   cdn.js                      Externe Skripte mit fester Version + SRI
   files.js                    Videodateien der Sitzung im Speicher (nie hochgeladen)
@@ -280,6 +293,7 @@ src/views/  (Bildschirme)
   game.js                     Spielansicht: Video links, Reiter rechts
   calibrate.js, scan.js, report.js, pbp-reader.js, events.js, correct.js, frame.js   die vier Auswerte-Schritte
   scanfast.js                 Schneller Scan (WebCodecs): Grobdurchgang, Feindurchgang, PaddleOCR, Verlauf – aufgerufen aus scan.js; 60-s-Probe (fastProbe)
+  testpaket.js                Export „Tafel-Testpaket“ (schneller Weg über die Lese-Worker, sonst Springen im Video)
   tafelcheck.js               Karte „Vor dem Scan prüfen“ (Spielbeginn, 3 Stellen, Lage der Tafel) im Reiter Anzeigetafel
   pruefung.js                 Prüfbericht + Schnellprüfung (Reiter 5 der Spielansicht)
   live.js                     Mitzählen (Kamera und Video)
@@ -339,9 +353,26 @@ Modelle werden beim ersten Mal geladen und im Browser-Cache gehalten. MP4/MOV-Da
 - **Wurftraining:** CSV mit Nr, Treffer, Position, Art, Entfernung, Abwurf-Tempo, Erkannt (KI/Hand), Unsicher, Videozeit, Uhrzeit, Ellbogen, Knie, Abwurfwinkel, Eintrittswinkel, Scheitel.
 - **Saison (Export-Seite):** Saison-Statistik je Spieler, Spiele, alle Würfe (mit Zone, Ort in dm, Entfernung, Videozeit) als CSV; Sicherung `prostats-v2/sicherung` (JSON).
 - **Trainingsdaten:** gesammelte Korrekturen als JSON zum Nachtrainieren des Ziffern-Netzes.
+- **Tafel-Testpaket:** ZIP, Format `prostats-v2/tafel-testpaket`, Version 1. `paket.json` (App-Version, Video-Daten, Bereich, Schritt 0,5 s, Feld-Boxen und Abschnitte **ohne** gelernte Ziffernbilder, Spielbeginn, Bestätigungen, `zeiten` (Raster), je Feld `blaetter` + `breiten`, `zeilen` = Ablesung der App je Zeit `[Bildzeit, heim, gast, uhr, viertel, P?]`, `flimmern` (10 Stellen × 8 Bilder mit Ablesung), `scan` (letzter gespeicherter Scan), `bericht` ohne Namen (Nummern, Stände, Minute/Spieluhr)), `felder/<feld>/NNN.jpg` (bis 120 Ausschnitte à 64 px Höhe untereinander), `flimmern/<feld>/NN.jpg`, `LIESMICH.txt`. Nur Tafel-Ausschnitte, keine Personen.
 - **Prüfbericht:** `pruefbericht.json`, Format `prostats-v2/pruefbericht`, Version 1. Nur Zahlen, Zeiten, Spielstände, Trikotnummern und Fehlerarten – **keine Namen** (weder Spieler noch Mannschaften), keine Bilder, keine Videodaten, kein Dateiname. Inhalt: `app.version`, `geraet` (Browser, System, Art PC/Tablet/Handy, Touch, Bildschirm, User-Agent), `halle` (Name der Tafel-Vorlage bzw. Halle, Kamera: Standort, Ausgleich, Auflösung, Schritt, Spuren, Zweitmeinung), `video.laenge_s`, `scan` (Dauer, Läufe, Tempo, Weg `webcodecs`/`video`, Phasen in ms, Video-Daten, Zähler), `tafel` (gescannt/lesbar in s, Anteil, Einzelbilder passend, `luecken` [{ von, bis, art, viertel }], `luecken_s`), `einrichtung` (spielbeginn_s, spielbeginn_quelle, bestaetigt, abschnitte, kamera_bewegt, probe), `bericht.quelle`, `koerbe` (Tafel, Bericht, zugeordnet, sicher, nicht zugeordnet mit Gründen), `zeitabweichung` (Quelle, n, Ø, max, Ø mit Vorzeichen), `endstand`, `pruefung` (Dauer, geprüft, bestätigt, Quote gesamt/Heim/Gast, Fehlerarten), `koerbe_liste` (je Korb: Reihenfolge, Team heim/gast, Videozeit, Viertel, Spieluhr, Stand, Punkte, Trikot automatisch/geprüft, Quelle, Status, Grund, Sicherheit, Abweichung, Lücke, unsicher-Gründe, Ergebnis, Fehlerart).
 
 ### 6.6 Scan-Tempo: Messung alt vs. neu
+
+#### Messlatte an echten Daten (Tafel-Testpaket)
+
+Ab Dezember gilt: Eine Verbesserung der Tafel-Erkennung zählt nur, wenn sie an **echten** Daten besser ist. Künstliche Videos ergänzen, entscheiden aber nicht allein. Gemessen wird mit dem Tafel-Testpaket (Export im Reiter Scan) gegen eine Wahrheit, die aus Spielbericht/Play-by-Play abgeleitet und an Zweifelsstellen von Hand geprüft ist. Die Wahrheit liegt **nicht** im Repo.
+
+| Echte Daten | Version | Heim / Gast je Bild | Uhr je Bild | Viertel | Körbe auf ±3 s | Spieler richtig | Endstand | Lücken |
+|---|---|---|---|---|---|---|---|---|
+| Clip 26.11.: 1. Viertel, 175 s, Bildschirmaufnahme (Tafel gezoomt, 2-fach, mit Sprüngen) – Paket 2 Bilder/s | 2026-12-14.1 | 100 % / 100 % | 99,4 % | 100 % | 11/12 (Rest: Sprünge der Aufnahme) | – (kein Bericht) | 16:16 ✓ | 0 |
+| derselbe Clip, gespeicherter Scan (schnell) | 2026-12-14.1 | 100 % / 100 % | 99,4 % | 100 % | 11/12 | – | 16:16 ✓ | 0 |
+| **Ganzes Spiel 08.12. (1 h)** | 2026-12-14.1 | *steht aus – Paket von Niclas* | | | | | | |
+
+Der Clip ist der leichte Fall (Tafel füllt das Bild). Das ganze Spiel vom 08.12. ist der Fall, an dem die Kette gescheitert ist – erst dessen Paket ist die eigentliche Messlatte.
+
+Messen: Paket exportieren → `node tests/tools/echtmessung.mjs paket.zip wahrheit.json` (entpackt selbst mit `tests/tools/paket_roh.py`, braucht Python + Pillow). `--scan` misst den im Spiel gespeicherten Scan (genau den Lauf des Nutzers), `--neu` liest die Ausschnitte mit dem Leser aus `src/` neu (für neue Leser), `--json out.json` speichert das Ergebnis.
+
+#### Tempo (künstliche Videos)
 
 Ziel: 1 h Video in höchstens 3 Minuten (Ziel 1 Minute) auf einem MacBook Pro M5 Pro in Chrome, ohne schlechtere Genauigkeit. Erster echter Test (alter Weg, 1 h Spiel, Tafel per „Ganze Tafel markieren“): **rund 2 Stunden**.
 
@@ -435,9 +466,10 @@ Alle Tests laufen mit `node`, ohne Browser:
 | `node tests/mp4.test.mjs` | MP4/MOV-Leser an 6 Testvideos (H.264 mit B-Bildern, Inhaltsangabe am Ende, MOV 29,97 Bilder/s, HEVC hvc1/hev1, gedreht): Position, Größe, Zeit, Schlüsselbild, Codec-Kennung gleich ffprobe; WebM abgelehnt | alle bestanden |
 | `node tests/scanplan.test.mjs` | Schneller Scan: Grobdurchgang (Schlüsselbilder / 1 Bild pro Sekunde, Fortsetzen), Aufteilen auf Decoder, Feindurchgang (Fenster um Punkte/Uhr/Viertel, nur fehlende Bilder, Abstand bleibt), PaddleOCR-Auswahl (max. 150), Zeitmessung je Phase, Tempo/Restzeit – mit künstlichen Daten | alle bestanden |
 | `node tests/rotate.test.mjs` | Ausschnitte aus gedreht gespeicherten Videos (90°/180°/270°) landen an der richtigen Stelle | alle bestanden |
+| `node tests/testpaket.test.mjs` | Tafel-Testpaket: ZIP schreiben/lesen (auch mit Python geprüft), CRC32, Zeitraster 2 Bilder/s, Flimmer-Serien, Bericht ohne Namen, Kachel-Blätter, paket.json ohne gelernte Ziffernbilder | alle bestanden |
 | `node tests/pruefung.test.mjs` | Prüfbericht: Scan-Dauer, lesbare Sekunden, Körbe Tafel/Bericht, zugeordnet, Gründe, Zeitabweichung (Spieluhr und Spielminute), Endstand, Reihenfolge unsicher zuerst, Quote Heim/Gast, Export ohne Namen, Geräte-Erkennung; ganze Kette mit künstlichem Spiel (Tafel-Wahrscheinlichkeiten → Abgleich → Prüfbericht) | alle bestanden |
 
-Scan-Tempo im Browser messen: `tests/tools/` (künstliches Tafel-Video, Messung alt/neu, Genauigkeit), siehe [6.6](#66-scan-tempo-messung-alt-vs-neu).
+Messung an echten Daten: `tests/tools/echtmessung.mjs` + `tests/tools/paket_roh.py` (Tafel-Testpaket, siehe 6.6). Scan-Tempo im Browser messen: `tests/tools/` (künstliches Tafel-Video, Messung alt/neu, Genauigkeit), siehe [6.6](#66-scan-tempo-messung-alt-vs-neu).
 
 Für das Wurftraining gibt es zusätzlich eine Simulation der ganzen Kette: Videobilder mit ffmpeg als RGBA einlesen, Ausschnitt 192×192, dann `estimateShift` → `findBallBlobs` → `pickBall` → `ShotTracker` (Beschreibung in `HANDOFF.md`).
 

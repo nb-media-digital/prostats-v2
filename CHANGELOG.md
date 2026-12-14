@@ -2,6 +2,14 @@
 
 Neueste oben. Format: Datum – Version – was sich für Niclas ändert.
 
+## 2026-12-14 (2) – Tafel-Testpaket und Messlatte an echten Daten (Phase 0) · App-Version `2026-12-14.2`
+Anlass: Die Tafel-Erkennung hat am ersten ganzen echten Spiel versagt; alle Erfolge seitdem stammen aus künstlichen Videos. Ab jetzt zählt eine Verbesserung nur, wenn sie an echten Daten besser ist.
+- **Neu im Reiter Scan: „Tafel-Testpaket exportieren“.** Eine ZIP-Datei mit Ausschnitten der Anzeigetafel aus dem Bereich Von/Bis: je Feld (Heim, Gast, Uhr, Viertel, Teamfouls) 2 Bilder pro Sekunde – genau die Ausschnitte, die der Scan liest –, an 10 Stellen je 8 aufeinanderfolgende Bilder (Flimmern), die Ablesung der App, Feld-Boxen, Abschnitte, App-Version, der letzte Scan und – falls geladen – der Spielbericht ohne Namen (nur Nummern, Stände, Spieluhr/Minute). Nur Tafel-Ausschnitte, keine Personen, keine gelernten Ziffernbilder. Etwa 40 MB pro Stunde. Läuft über den schnellen Weg (Lese-Worker), sonst über Springen im Video.
+- **Messung an echten Daten:** `tests/tools/echtmessung.mjs` (+ `tests/tools/paket_roh.py`) misst die ganze Kette am Paket gegen eine Wahrheit: je Feld Anteil richtig gelesener Bilder, Körbe auf ±3 s und mit richtigem Spieler, falsche Körbe, Zeitabweichung, Endstand, Lücken, Flimmern. Die Wahrheit liegt nicht im Repo.
+- **Messlatte** (README 6.6): am echten Clip vom 26.11. (175 s) mit Stand 2026-12-14.1 Heim/Gast 100 %, Uhr 99,4 %, Viertel 100 %, Körbe 11 von 12 (Rest: Sprünge der Bildschirmaufnahme), Endstand richtig, keine Lücken. Das ganze Spiel vom 08.12. folgt mit dem Paket.
+- README: „Anzeigetafel auslesen“ steht auf 🟡, bis ein ganzes echtes Spiel bestanden hat. Phasenplan der Runde in README 4.
+- Tests: `tests/testpaket.test.mjs` (ZIP auch mit Python geprüft, Zeitraster, Flimmer-Serien, Bericht ohne Namen, Kachel-Blätter).
+
 ## 2026-12-14 (1) – Tafel vor dem Scan prüfen, kein Abschnitt geht still verloren · App-Version `2026-12-14.1`
 Anlass: Erster echter Test mit „Ganze Tafel markieren“: Der Verlauf begann viel zu spät, das erste Viertel fehlte ganz, auch danach wurde vieles nicht erkannt. Ziel: Ein Scan darf nie still ganze Abschnitte verlieren, und die Einrichtung der Tafel wird vor dem Scan geprüft – für beide Scan-Wege.
 - **Zwei Ursachen gefunden** (im Nachbau mit künstlichem Video: 3 min Aufwärmen mit dem Stand vom Vorspiel, Kamerasprung nach 10 min):
