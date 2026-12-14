@@ -10,8 +10,12 @@ URL = os.environ.get('PS2_URL', 'http://localhost:8765')
 W, H = 1280, 720
 N = lambda x, y, w, h: {'x': x / W, 'y': y / H, 'w': w / W, 'h': h / H}
 FIELDS = {'home': N(395, 64, 95, 82), 'away': N(785, 64, 95, 82), 'clock': N(540, 56, 192, 72), 'period': N(618, 128, 32, 40)}
+# Seit 2026-12-14 startet der Scan erst, wenn Heim, Gast und Uhr bestätigt sind: Bestätigung wie in src/core/tafel.js (fieldSig).
+# Vor dem Scan läuft die 60-Sekunden-Probe (einige Sekunden, zählt in die Wand-Zeit).
+sig = lambda f: ','.join(str(int(f[k] * 1000 + 0.5)) for k in ('x', 'y', 'w', 'h'))
+OK = {k: {'sig': sig(FIELDS[k]), 't': 5, 'wert': ''} for k in ('home', 'away', 'clock')}
 game = {'id': 'sb1', 'heim': 'Heim Test', 'gast': 'Gast Test', 'datum': '2026-12-08', 'progress': {'mode': 'auto'},
-        'calibration': {'fields': FIELDS, 'refT': 5}}
+        'calibration': {'fields': FIELDS, 'refT': 5, 'bestaetigt': OK}}
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=os.environ.get('CHROME') or None, args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
     pg = b.new_page(viewport={'width': 1440, 'height': 900})
