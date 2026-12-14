@@ -875,3 +875,19 @@ td .gleich { color: var(--accent); } td .anders { color: var(--warn); }
 .measure-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .measure-table td { padding: 3px 4px; border-bottom: 1px solid var(--line); }
 .measure-table td.num { text-align: right; width: 70px; }
+
+/* ---------- Tafel vor dem Scan prüfen ---------- */
+.tafelcheck { background: var(--panel2); gap: 12px; }
+.tafelcheck h3 { margin: 0; }
+.check-step { border-top: 1px solid var(--line); padding-top: 10px; gap: 8px; }
+.chip.ok { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.chip.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.spot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.spot { padding: 10px; gap: 6px; background: var(--panel); }
+.spot-field { display: grid; grid-template-columns: 44px auto 44px 1fr; align-items: center; gap: 6px; }
+.spot-field input { width: 100%; min-width: 0; }
+.warn-box { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); background: color-mix(in srgb, var(--warn) 7%, var(--panel)); padding: 10px 12px; border-radius: 12px; border-style: solid; border-width: 1px; }
+.check-status { font-size: 13px; font-weight: 600; padding: 8px 10px; border-radius: 10px; }
+.check-status.ok { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.check-status.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.sections { gap: 6px; flex-wrap: wrap; }
