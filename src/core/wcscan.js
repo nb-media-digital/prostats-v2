@@ -52,13 +52,17 @@ async function probe(file) {
 }
 
 /**
- * Worker-Pool: liest Bilder parallel. onRow({ t, row, shift?, error? }) für jedes gelesene Bild.
+ * Worker-Pool: liest Bilder parallel. onRow({ t, row, si, shift?, error? }) für jedes gelesene Bild.
  * Kamera-Ausgleich: jedes 4. Bild misst Worker 0 die Verschiebung (wie der alte Scan), die anderen übernehmen sie.
+ * sets: Feld-Abschnitte [{ ab, fields, stab }] (Kamera hat sich bewegt: ab `ab` eigene Felder); ohne sets gelten fields/stab.
  */
-export function createPool({ n, fields, stab = null, rot = 0, onRow }) {
+export function createPool({ n, fields = null, stab = null, sets = null, rot = 0, onRow }) {
   const url = new URL('./scanworker.js', import.meta.url);
+  const S = (sets && sets.length ? sets : [{ ab: 0, fields, stab }]).map((s) => ({ ab: s.ab || 0, fields: s.fields, stab: s.stab || null }));
+  const setAt = (t) => { let k = 0; for (let i = 1; i < S.length; i++) if (t >= S[i].ab - 1e-9) k = i; return k; };
   const workers = [];
-  let inflight = 0, counter = 0, shift = null, waiters = [], failed = null;
+  let inflight = 0, waiters = [], failed = null;
+  const counter = S.map(() => 0), shift = S.map(() => null);
   const notify = () => { const w = waiters; waiters = []; for (const f of w) f(); };
   const ready = [];
   for (let i = 0; i < n; i++) {
@@ -71,12 +75,12 @@ export function createPool({ n, fields, stab = null, rot = 0, onRow }) {
         if (m.type === 'ready') { res(); return; }
         if (m.type !== 'row') return;
         w.busy--; inflight--;
-        if (m.shift) shift = m.shift;
+        if (m.shift) shift[m.si || 0] = m.shift;
         onRow(m);
         notify();
       };
     }));
-    w.postMessage({ type: 'init', fields, stab, rot });
+    w.postMessage({ type: 'init', sets: S, rot });
     workers.push(w);
   }
   return {
@@ -84,13 +88,15 @@ export function createPool({ n, fields, stab = null, rot = 0, onRow }) {
     ready: Promise.all(ready),
     get inflight() { return inflight; },
     get failed() { return failed; },
+    setAt,
     dispatch(frame, t) {
-      const measure = !!stab && counter % 4 === 0;
-      counter++;
+      const si = setAt(t);
+      const measure = !!S[si].stab && counter[si] % 4 === 0;
+      counter[si]++;
       let w = workers[0];
       if (!measure) for (const x of workers) if (x.busy < w.busy) w = x;
       w.busy++; inflight++;
-      w.postMessage({ type: 'frame', frame, t, shift, measure, id: counter }, [frame]);
+      w.postMessage({ type: 'frame', frame, t, si, shift: shift[si], measure, id: counter[si] }, [frame]);
     },
     wait(ms = 15) { return new Promise((r) => { waiters.push(r); setTimeout(r, ms); }); },
     async drain() { while (inflight > 0 && !failed) await this.wait(); },

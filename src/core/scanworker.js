@@ -1,10 +1,11 @@
 // Web Worker des schnellen Scans: bekommt dekodierte Bilder (VideoFrame), schneidet die Felder der Anzeigetafel
 // aus und liest sie – mit genau derselben Logik wie der alte Scan (fieldread.js). Mehrere Worker laufen parallel.
-// Nachrichten: init { fields, stab?, rot? } · frame { id, frame, t, shift, measure } → row { id, t, row, shift? }
+// Nachrichten: init { sets: [{ ab, fields, stab? }], rot? } (oder alt: { fields, stab? }) · frame { id, frame, t, si, shift, measure }
+//   → row { id, t, si, row, shift? }. Je Feld-Abschnitt (Kamera hat sich bewegt) eigene Felder, eigener Kamera-Ausgleich.
 import { makeFieldReader, cropRect, shiftedField, shownSize, drawShown, CROP_H } from './fieldread.js';
 import { stabTracker } from './stabilize.js';
 
-let reader = null, fields = null, tracker = null, geo = null, rot = 0;
+let sets = [], rot = 0;   // je Abschnitt { fields, reader, tracker, geo }
 const canvas = new OffscreenCanvas(8, 8);
 const g = canvas.getContext('2d', { willReadFrequently: true });
 
@@ -29,26 +30,28 @@ function grabRect(frame, r, w, h, vw, vh) {
 self.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'init') {
-    fields = m.fields;
-    reader = makeFieldReader(fields, { learn: false });
-    tracker = m.stab ? stabTracker(m.stab.ref, m.stab.geo) : null;
-    geo = m.stab?.geo || null;
+    const list = m.sets || [{ ab: 0, fields: m.fields, stab: m.stab }];
+    sets = list.map((s) => ({
+      fields: s.fields, reader: makeFieldReader(s.fields, { learn: false }),
+      tracker: s.stab ? stabTracker(s.stab.ref, s.stab.geo) : null, geo: s.stab?.geo || null,
+    }));
     rot = m.rot || 0;
     self.postMessage({ type: 'ready' });
     return;
   }
   if (m.type !== 'frame') return;
   const { frame, t, id } = m;
+  const si = m.si || 0, S = sets[si] || sets[0];
   let shift = m.shift || null, measured = null;
   try {
     const { vw, vh } = shownSize(frame, rot);
-    if (tracker && m.measure) { measured = tracker.measure(grabRect(frame, geo.srch, geo.SW, geo.SH, vw, vh)); shift = measured; }
+    if (S.tracker && m.measure) { measured = S.tracker.measure(grabRect(frame, S.geo.srch, S.geo.SW, S.geo.SH, vw, vh)); shift = measured; }
     const crops = {};
-    for (const k of reader.keys) crops[k] = grabField(frame, shiftedField(fields[k], shift), vw, vh);
-    const { row } = reader.readCrops(crops, tracker ? shift : null);
-    self.postMessage({ type: 'row', id, t, row, shift: measured });
+    for (const k of S.reader.keys) crops[k] = grabField(frame, shiftedField(S.fields[k], shift), vw, vh);
+    const { row } = S.reader.readCrops(crops, S.tracker ? shift : null);
+    self.postMessage({ type: 'row', id, t, si, row, shift: measured });
   } catch (err) {
-    self.postMessage({ type: 'row', id, t, row: null, error: String(err?.message || err) });
+    self.postMessage({ type: 'row', id, t, si, row: null, error: String(err?.message || err) });
   } finally {
     frame.close();
   }

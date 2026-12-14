@@ -6,6 +6,7 @@
 
 import { scoreChanges, analyse, smoothSamples, videoTimeFor, elapsedOf, nearest } from './timeline.js';
 import { scoreOpts } from './gameopts.js';
+import { confirmState, fieldSets } from './tafel.js';
 
 /** Warum ein Korb nicht automatisch zugeordnet wurde. */
 export const GRUENDE = {
@@ -121,7 +122,7 @@ export function timeDeviation(row, ev, smoothed, source) {
  *           report, swap, events, videoDuration, scan }
  */
 export function computeReport(input) {
-  const { samples = [], step = 1, changes, blocked = {}, unreadable = [], smoothed = [], report = null, swap = false, events = [], videoDuration = null, scan = null } = input;
+  const { samples = [], step = 1, changes, blocked = {}, unreadable = [], smoothed = [], report = null, swap = false, events = [], videoDuration = null, scan = null, luecken = [], einrichtung = null } = input;
   const rs = reportSides(report, swap);
   const source = reportSource(report);
 
@@ -159,6 +160,9 @@ export function computeReport(input) {
   const tafel = {
     gescannt_s: round(gescannt, 0), lesbar_s: round(lesbar, 0), anteil: gescannt ? round(lesbar / gescannt, 3) : null,
     einzelbilder_passend: gescannt ? round(passend / gescannt, 3) : null,
+    // Abschnitte ohne sichere Ablesungen (unlesbar / nicht gescannt) – nie still überspringen
+    luecken: luecken.map((g) => ({ von_s: round(g.von, 1), bis_s: round(g.bis, 1), art: g.art, viertel: g.viertel ?? null })),
+    luecken_s: round(luecken.reduce((s, g) => s + (g.bis - g.von), 0), 0),
   };
 
   // --- Körbe laut Tafel / laut Bericht -------------------------------------
@@ -239,6 +243,7 @@ export function computeReport(input) {
   return {
     video: { laenge_s: round(videoDuration, 0) },
     scan: scanInfo,
+    einrichtung,
     tafel,
     bericht: { quelle: source },
     koerbe: { tafel: tafelK, bericht: rs ? berichtK : null, zugeordnet, sicher, nicht_zugeordnet: nicht, geprueft_werden: items.length },
@@ -277,15 +282,26 @@ export function reportFor(game) {
   const samples = game?.scan?.samples || [];
   const opts = scoreOpts(game);
   const step = game?.scan?.step || 1;
-  let changes = null, blocked = {}, unreadable = [], smoothed = [];
+  let changes = null, blocked = {}, unreadable = [], smoothed = [], luecken = [], beginn = null;
   if (samples.length) {
     changes = scoreChanges(samples, opts);
     blocked = { home: changes.home.blocked || [], away: changes.away.blocked || [] };
-    unreadable = analyse(samples, opts).blocked || [];
+    const a = analyse(samples, opts);
+    unreadable = a.blocked || [];
+    luecken = a.luecken || [];
+    beginn = a.beginn ?? null;
     smoothed = smoothSamples(samples, opts);
   }
+  // Einrichtung vor dem Scan: Spielbeginn, bestätigte Felder, Abschnitte (Kamera bewegt), 60-Sekunden-Probe
+  const c = game?.calibration || {};
+  const einrichtung = {
+    spielbeginn_s: round(c.spielbeginn?.t ?? beginn ?? null, 1), spielbeginn_quelle: c.spielbeginn?.t != null ? (c.spielbeginn.manuell ? 'manuell' : 'einrichtung') : beginn != null ? 'uhr' : null,
+    bestaetigt: confirmState(c).ok, abschnitte: fieldSets(c).length,
+    kamera_bewegt: (c.positionen?.moves || []).length,
+    probe: c.probe ? { gesamt: c.probe.gesamt, heim: round(c.probe.felder?.home?.lesbar ?? null, 3), gast: round(c.probe.felder?.away?.lesbar ?? null, 3), uhr: round(c.probe.felder?.clock?.lesbar ?? null, 3), weg: c.probe.weg } : null,
+  };
   return computeReport({
-    samples, step, changes, blocked, unreadable, smoothed,
+    samples, step, changes, blocked, unreadable, smoothed, luecken, einrichtung,
     report: game?.report || null, swap: !!game?.report_swap, events: game?.events || [],
     videoDuration: game?.video_duration ?? null, scan: game?.scan || null,
   });
@@ -310,6 +326,7 @@ export function exportReport(rep, env = {}) {
     halle: { preset: env.hallenPreset || null, kamera: env.kamera || null },
     video: { laenge_s: rep.video.laenge_s },
     scan: rep.scan,
+    einrichtung: rep.einrichtung || null,
     tafel: rep.tafel,
     bericht: rep.bericht,
     koerbe: {

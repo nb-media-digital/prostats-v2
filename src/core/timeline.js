@@ -8,6 +8,8 @@
 // - typische Lesefehler kennt: verlorene Ziffer (14 -> 4), verwechselte Ziffern (8/0, 9/3/5).
 // Technisch: Viterbi-Suche (bester Pfad durch alle moeglichen Staende).
 
+import { findGameStart, rowsFromSamples } from './tafel.js';
+
 export const IDX = { t: 0, home: 1, away: 2, clock: 3, period: 4, foulsHome: 6, foulsAway: 7, shot: 8 };
 
 // Ziffern, die die Erkennung leicht verwechselt
@@ -95,9 +97,16 @@ function bestValue(P) {
  * noDown:  true = keine Korrekturen nach unten; Array = je Bild verboten (z. B. Kamera verschoben).
  * Rueckgabe: { start, changes: [{ t, from, to, flag, support }], path, blocked }
  */
-export function decodeScore(samples, key, { allowed = null, expect = null, trust = null, noDown = true } = {}) {
+// Anfang ohne bestätigten Stand (Ebene 0): Vor dem ersten bestätigten Stand darf der Stand zurückspringen
+// (Aufwärmen mit dem Endstand vom Vorspiel, Testbild 88:88, einzelne falsche hohe Ablesungen) – erst danach
+// gilt "Punkte sinken nie" (Ebene 1). Ebene 0 kostet je Bild etwas, damit der Verlauf so früh wie möglich in
+// Ebene 1 wechselt; ein Wechsel zurück gibt es nicht. Stand-Änderungen vor dem letzten Rücksprung in Ebene 0
+// zählen nicht (path dort null = "vor dem ersten bestätigten Stand").
+const L0_PEN = 0.3, L0_DOWN = 4, L0_ENTER = 1;
+
+export function decodeScore(samples, key, { allowed = null, expect = null, trust = null, noDown = true, beginn = null, frei = null, layer1From = null } = {}) {
   const k = IDX[key], T = samples.length;
-  if (!T) return { start: null, changes: [], path: [], blocked: [] };
+  if (!T) return { start: null, changes: [], path: [], blocked: [], confirmedAt: null };
   const PP = samples.map((s) => probsOf(s, key)), AA = samples.map((s) => anchorOf(s, key)), QQ = samples.map((s) => secondOf(s, key));
   const hasP = samples.some((s) => probsOf(s, key));
   const rep = allowed?.length > 0;
@@ -127,8 +136,6 @@ export function decodeScore(samples, key, { allowed = null, expect = null, trust
   const NEAR = rep ? 3 : 6;
   const DOWN = rep ? 12 : hasP ? 9 : 7;                                 // Korrektur nach unten: selten
   const DN = rep ? 1 : 3;
-  let D = new Float64Array(S), N = new Float64Array(S);
-  const back = new Int16Array(T * S);
   const pbpCost = (t, v) => {
     const e = expect?.[t];
     if (!e) return 0;
@@ -147,30 +154,70 @@ export function decodeScore(samples, key, { allowed = null, expect = null, trust
     if (/^\d{1,3}$/.test(qt)) c += qt === strs[j] ? 0 : (0.6 + 1.6 * Q.conf) * (readingCost(qt, strs[j]) >= 1 ? 1 : 0.6);
     return (trust ? trust[t] : 1) * c + pbpCost(t, values[j]);
   };
-  for (let j = 0; j < S; j++) D[j] = obsCost(0, j) + values[j] * 0.02; // leicht bevorzugt: Start bei kleinen Werten
-  const pre = new Float64Array(S), preI = new Int16Array(S);
+  // Spielbeginn bekannt (Uhr laeuft von der vollen Viertel-Laenge an, 0:0): dort ist der Stand bestaetigt
+  const b0 = Number.isFinite(beginn) ? samples.findIndex((s) => s[0] >= beginn - 0.5) : -1;
+  // Ebene 0 (noch kein bestaetigter Stand) nur am Anfang: bis kurz nach dem Spielbeginn bzw. bis `frei`
+  const limit0 = Number.isFinite(frei) ? frei : Number.isFinite(beginn) ? beginn + 30 : Infinity;
+  const layer0Ok = (t) => samples[t][0] <= limit0;
+  const beginCost = (t, j) => (t === b0 && values[j] !== 0 ? 3 : 0);
+  // Ebene 1 erst ab layer1From (aus dem 1. Durchgang ohne Korrekturen: dort begann der bestaetigte Verlauf)
+  const layer1Ok = (t) => !(Number.isFinite(layer1From) && samples[t][0] < layer1From - 1e-6);
+  // D1/N1: Ebene 1 (bestaetigt), D0/N0: Ebene 0 (noch kein bestaetigter Stand)
+  let D1 = new Float64Array(S), N1 = new Float64Array(S), D0 = new Float64Array(S), N0 = new Float64Array(S);
+  const back = new Int32Array(T * S * 2);                              // Vorgaenger: Ebene * S + Wert
+  const at = (t, layer, j) => (t * 2 + layer) * S + j;
+  for (let j = 0; j < S; j++) {
+    const o = obsCost(0, j) + values[j] * 0.02 + beginCost(0, j);      // leicht bevorzugt: Start bei kleinen Werten
+    D1[j] = layer1Ok(0) ? o + L0_ENTER : Infinity;
+    D0[j] = layer0Ok(0) || !layer1Ok(0) ? o + L0_PEN : Infinity;
+  }
+  const pre1 = new Float64Array(S), preI1 = new Int32Array(S), pre0 = new Float64Array(S), preI0 = new Int32Array(S);
+  const suf0 = new Float64Array(S + 1), sufI0 = new Int32Array(S + 1);
   for (let t = 1; t < T; t++) {
     const dt = Math.max(0.5, samples[t][0] - samples[t - 1][0]);
     for (let j = 0; j < S; j++) {
-      if (j === 0 || D[j] < pre[j - 1]) { pre[j] = D[j]; preI[j] = j; } else { pre[j] = pre[j - 1]; preI[j] = preI[j - 1]; }
+      if (j === 0 || D1[j] < pre1[j - 1]) { pre1[j] = D1[j]; preI1[j] = j; } else { pre1[j] = pre1[j - 1]; preI1[j] = preI1[j - 1]; }
+      if (j === 0 || D0[j] < pre0[j - 1]) { pre0[j] = D0[j]; preI0[j] = j; } else { pre0[j] = pre0[j - 1]; preI0[j] = preI0[j - 1]; }
     }
+    suf0[S] = Infinity; sufI0[S] = -1;
+    for (let j = S - 1; j >= 0; j--) { if (D0[j] < suf0[j + 1]) { suf0[j] = D0[j]; sufI0[j] = j; } else { suf0[j] = suf0[j + 1]; sufI0[j] = sufI0[j + 1]; } }
+    const ok0 = layer0Ok(t) || !layer1Ok(t), ok1 = layer1Ok(t);
     for (let j = 0; j < S; j++) {
-      let best = D[j], bi = j;                                         // bleibt
-      if (noDown !== true && !noDown?.[t]) for (let i = j + 1; i <= Math.min(S - 1, j + DN); i++) { const c = D[i] + DOWN; if (c < best) { best = c; bi = i; } }
-      for (let i = Math.max(0, j - NEAR); i < j; i++) { const c = D[i] + up(i, j, dt); if (c < best) { best = c; bi = i; } }
-      if (j - NEAR - 1 >= 0) { const i = preI[j - NEAR - 1], c = D[i] + up(i, j, dt); if (c < best) { best = c; bi = i; } }
-      N[j] = best + obsCost(t, j);
-      back[t * S + j] = bi;
+      const o = obsCost(t, j) + beginCost(t, j);
+      // Ebene 1: bleibt, Korrektur nach unten (selten), Korb
+      let best = D1[j], bi = S + j;
+      if (noDown !== true && !noDown?.[t]) for (let i = j + 1; i <= Math.min(S - 1, j + DN); i++) { const c = D1[i] + DOWN; if (c < best) { best = c; bi = S + i; } }
+      for (let i = Math.max(0, j - NEAR); i < j; i++) { const c = D1[i] + up(i, j, dt); if (c < best) { best = c; bi = S + i; } }
+      if (j - NEAR - 1 >= 0) { const i = preI1[j - NEAR - 1], c = D1[i] + up(i, j, dt); if (c < best) { best = c; bi = S + i; } }
+      if (D0[j] + L0_ENTER < best) { best = D0[j] + L0_ENTER; bi = j; }   // ab hier bestaetigt
+      N1[j] = ok1 ? best + o : Infinity;
+      back[at(t, 1, j)] = bi;
+      // Ebene 0: bleibt, steigt, springt beliebig zurueck
+      if (!ok0) { N0[j] = Infinity; continue; }
+      let b0c = D0[j], b0i = j;
+      for (let i = Math.max(0, j - NEAR); i < j; i++) { const c = D0[i] + up(i, j, dt); if (c < b0c) { b0c = c; b0i = i; } }
+      if (j - NEAR - 1 >= 0) { const i = preI0[j - NEAR - 1], c = D0[i] + up(i, j, dt); if (c < b0c) { b0c = c; b0i = i; } }
+      if (j + 1 < S && suf0[j + 1] + L0_DOWN < b0c) { b0c = suf0[j + 1] + L0_DOWN; b0i = sufI0[j + 1]; }
+      N0[j] = b0c + o + L0_PEN;
+      back[at(t, 0, j)] = b0i;
     }
-    [D, N] = [N, D];
+    [D1, N1] = [N1, D1]; [D0, N0] = [N0, D0];
   }
-  // Rueckverfolgen
-  let j = 0;
-  for (let i = 1; i < S; i++) if (D[i] < D[j]) j = i;
-  const path = new Array(T);
-  for (let t = T - 1; t >= 0; t--) { path[t] = j; if (t) j = back[t * S + j]; }
+  // Rueckverfolgen (Ebene, Wert)
+  let st = S;
+  for (let i = 0; i < S; i++) { if (D1[i] < (st >= S ? D1[st - S] : D0[st])) st = S + i; if (D0[i] < (st >= S ? D1[st - S] : D0[st])) st = i; }
+  const path = new Array(T), layer = new Uint8Array(T);
+  for (let t = T - 1; t >= 0; t--) {
+    layer[t] = st >= S ? 1 : 0; path[t] = st % S;
+    if (t) st = back[at(t, layer[t], path[t])];
+  }
+  // Ab wann zaehlt der Verlauf? Ab dem letzten Ruecksprung in Ebene 0 (davor: Aufwaermen/Unsinn)
+  let firstConf = layer.indexOf(1);
+  if (firstConf < 0) firstConf = T;
+  let keep = 0;
+  for (let t = 1; t < firstConf; t++) if (values[path[t]] < values[path[t - 1]]) keep = t;
   const changes = [];
-  for (let t = 1; t < T; t++) {
+  for (let t = keep + 1; t < T; t++) {
     if (path[t] === path[t - 1]) continue;
     const from = values[path[t - 1]], to = values[path[t]];
     // Wie viele der naechsten Ablesungen bestaetigen den neuen Stand?
@@ -183,10 +230,13 @@ export function decodeScore(samples, key, { allowed = null, expect = null, trust
   }
   // Bilder, zu denen der Stand gar nicht passt (verdeckt/unlesbar)
   const blocked = hasP ? path.map((p, t) => (obsCost(t, p) - pbpCost(t, values[p])) / (trust ? trust[t] || 1 : 1) >= OCC - 1e-9) : path.map((_, t) => !Number.isFinite(samples[t][k]));
-  return { start: values[path[0]], changes, path: path.map((p) => values[p]), blocked };
+  return {
+    start: values[path[keep]], changes, path: path.map((p, t) => (t < keep ? null : values[p])), blocked,
+    ab: samples[keep][0], confirmedAt: firstConf < T ? samples[firstConf][0] : null,
+  };
 }
 
-const optKey = (o) => `${o.allowedHome?.length || 0}|${o.allowedAway?.length || 0}|${o.pbpHome?.length || 0}|${o.pbpAway?.length || 0}`;
+const optKey = (o) => `${o.allowedHome?.length || 0}|${o.allowedAway?.length || 0}|${o.pbpHome?.length || 0}|${o.pbpAway?.length || 0}|${o.beginn ?? ''}|${o.von ?? ''}|${o.bis ?? ''}`;
 const cache = new WeakMap();
 /**
  * Beide Teams auf einmal.
@@ -210,12 +260,20 @@ export function scoreChanges(samples, opts = {}) {
  * eine minutenlang falsch gelesene Tafel einen Stand erzwingen, der nie wieder zurueckgeht.
  */
 function decodeBoth(samples, opts, exH, exA) {
+  // Spielbeginn: vom Nutzer/aus der Einrichtung (opts.beginn) oder aus der Uhr der Ablesungen selbst.
+  // Bis kurz danach darf der Stand noch zurueckspringen (Aufwaermen), sonst nur in den ersten 90 s.
+  let beginn = Number.isFinite(opts.beginn) ? opts.beginn : null;
+  if (beginn === null && opts.autoBeginn !== false && samples.length) { const g = findGameStart(rowsFromSamples(samples)); if (g) beginn = g.t; }
+  const frei = beginn !== null ? beginn + 30 : (samples[0]?.[0] ?? 0) + 90;
+  // noDown: true (keine Korrekturen) oder je Team ein Array { home, away }
+  let l1 = { home: null, away: null };
   const run = (trustH, trustA, noDown) => ({
-    home: decodeScore(samples, 'home', { allowed: opts.allowedHome, expect: exH, trust: trustH, noDown }),
-    away: decodeScore(samples, 'away', { allowed: opts.allowedAway, expect: exA, trust: trustA, noDown }),
+    home: decodeScore(samples, 'home', { allowed: opts.allowedHome, expect: exH, trust: trustH, noDown: noDown === true ? true : noDown.home, beginn, frei, layer1From: l1.home }),
+    away: decodeScore(samples, 'away', { allowed: opts.allowedAway, expect: exA, trust: trustA, noDown: noDown === true ? true : noDown.away, beginn, frei, layer1From: l1.away }),
   });
   // 1. Durchgang ohne Korrekturen: findet unlesbare Bilder
   const first = run(null, null, true);
+  first.beginn = beginn;
   if (!samples.some((s) => s[5])) return first;              // alte Scans ohne Wahrscheinlichkeiten
   const bh = first.home.blocked, ba = first.away.blocked;
 
@@ -224,7 +282,12 @@ function decodeBoth(samples, opts, exH, exA) {
   const both = runsAtLeast(samples.map((_, i) => bh[i] && ba[i]), 5);   // echte unlesbare Strecke, kein Einzelrauschen
   // Passt ein Team nicht, zaehlt das Bild beim anderen nur wenig; ist die Tafel laenger ganz unlesbar, gar nicht
   const tH = samples.map((_, i) => (both[i] ? 0 : ba[i] ? 0.3 : 1)), tA = samples.map((_, i) => (both[i] ? 0 : bh[i] ? 0.3 : 1));
-  const noDown = both.map((_, i) => { for (let k = Math.max(0, i - 3); k <= Math.min(both.length - 1, i + 3); k++) if (both[k]) return true; return false; });
+  const nd = both.map((_, i) => { for (let k = Math.max(0, i - 3); k <= Math.min(both.length - 1, i + 3); k++) if (both[k]) return true; return false; });
+  // Korrekturen erst ab einer Minute nach dem ersten bestaetigten Stand: davor ist ein Ruecksprung ein Neuanfang
+  // (Ebene 0 in decodeScore), keine Kette von Korrekturen (30 -> 27 -> 24 ...)
+  const fromConf = (side) => { const c = first[side].confirmedAt; return nd.map((v, i) => v || c === null || samples[i][0] < c + 60); };
+  const noDown = { home: fromConf('home'), away: fromConf('away') };
+  l1 = { home: first.home.confirmedAt, away: first.away.confirmedAt };
   let res = run(tH, tA, noDown);
   // Eine Korrektur ist EIN Schritt (1–3 Punkte). Mehrere Rueckschritte kurz hintereinander (oder zusammen
   // mehr als 3 Punkte innerhalb einer Minute) sind Lesefehler: dort Korrekturen verbieten und neu rechnen.
@@ -237,7 +300,7 @@ function decodeBoth(samples, opts, exH, exA) {
         while (j < downs.length && downs[j].t - downs[i].t <= 60) { sum += downs[j].from - downs[j].to; j++; }
         if (j - i < 2 && sum <= 3) continue;
         bad = true;
-        for (let k = 0; k < samples.length; k++) if (samples[k][0] >= downs[i].t - 5 && samples[k][0] <= downs[j - 1].t + 5) noDown[k] = true;
+        for (let k = 0; k < samples.length; k++) if (samples[k][0] >= downs[i].t - 5 && samples[k][0] <= downs[j - 1].t + 5) { noDown.home[k] = true; noDown.away[k] = true; }
         i = j - 1;
       }
     }
@@ -246,6 +309,7 @@ function decodeBoth(samples, opts, exH, exA) {
   }
   // "blocked" bleibt das aus dem 1. Durchgang (wo die Tafel gar nicht zum Verlauf passt)
   res.home.blocked = bh; res.away.blocked = ba;
+  res.beginn = beginn;
   return res;
 }
 
@@ -705,8 +769,62 @@ export function analyse(samples, opts = {}) {
     breaks: findBreaks(samples, clock),
     blocked, unreadable: longGap,
   };
+  res.beginn = score.beginn ?? first.beginn ?? null;                 // Spielbeginn (Einrichtung oder aus der Uhr)
+  res.luecken = luecken(samples, res, { ...opts, beginn: res.beginn });
   fullCache.set(samples, { key, res });
   return res;
+}
+
+/**
+ * Abschnitte ohne sichere Ablesungen – ein Scan soll nie still etwas verlieren:
+ * - 'unlesbar': die Tafel passt dort zu keinem Stand (verdeckt, Kamera verschoben, falsche Box) oder der Verlauf
+ *   hat dort noch keinen bestaetigten Stand (vor dem Spielbeginn zaehlt das nicht, das ist Aufwaermen),
+ * - 'nicht-gescannt': dort gibt es keine Ablesungen (Scan pausiert, Bilder fehlen).
+ * Rueckgabe [{ von, bis, art, viertel, text }] (Videozeit in s), sortiert. Kurze Stuecke (< minLen s) zaehlen nicht.
+ */
+export function luecken(samples, a, { von = null, bis = null, schritt = 1, beginn = null, minLen = 20 } = {}) {
+  const T = samples.length, out = [];
+  const step = schritt || 1;
+  const H = a.score.home.path, A = a.score.away.path;
+  // 1) unlesbare Strecken
+  let i = 0;
+  while (i < T) {
+    const bad = (k) => (a.unreadable?.[k] || H[k] === null || A[k] === null) && !(Number.isFinite(beginn) && samples[k][0] < beginn);
+    if (!bad(i)) { i++; continue; }
+    let j = i;
+    while (j + 1 < T && bad(j + 1)) j++;
+    out.push({ von: samples[i][0], bis: (j + 1 < T ? samples[j + 1][0] : samples[j][0] + step), art: 'unlesbar', i0: i, i1: j });
+    i = j + 1;
+  }
+  // 2) Stellen ohne Ablesungen
+  const hole = Math.max(10, 4 * step);
+  const v0 = Number.isFinite(von) ? von : T ? samples[0][0] : 0, v1 = Number.isFinite(bis) ? bis : T ? samples[T - 1][0] : 0;
+  if (!T) { if (v1 - v0 >= hole) out.push({ von: v0, bis: v1, art: 'nicht-gescannt', i0: -1, i1: -1 }); }
+  else {
+    if (samples[0][0] - v0 >= hole) out.push({ von: v0, bis: samples[0][0], art: 'nicht-gescannt', i0: 0, i1: 0 });
+    for (let k = 1; k < T; k++) if (samples[k][0] - samples[k - 1][0] > hole) out.push({ von: samples[k - 1][0] + step, bis: samples[k][0], art: 'nicht-gescannt', i0: k - 1, i1: k });
+    if (v1 - samples[T - 1][0] >= hole) out.push({ von: samples[T - 1][0] + step, bis: v1, art: 'nicht-gescannt', i0: T - 1, i1: T - 1 });
+  }
+  // 3) gleiche Art, nah beieinander: zusammenfassen; kurze weglassen
+  out.sort((p, q) => p.von - q.von);
+  const merged = [];
+  for (const g of out) {
+    const last = merged[merged.length - 1];
+    if (last && last.art === g.art && g.von - last.bis < 10) { last.bis = Math.max(last.bis, g.bis); last.i1 = Math.max(last.i1, g.i1); continue; }
+    merged.push({ ...g });
+  }
+  const mm = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  return merged.filter((g) => g.bis - g.von >= (g.art === 'nicht-gescannt' ? 15 : minLen)).map((g) => {
+    // Viertel: in der Mitte der Luecke, sonst das naechste bekannte (davor, danach)
+    let q = null;
+    if (T && g.i0 >= 0) {
+      const mid = Math.min(T - 1, Math.max(0, Math.round((g.i0 + g.i1) / 2)));
+      q = a.period?.[mid] ?? null;
+      for (let d = 1; q === null && d < T; d++) q = a.period?.[mid - d] ?? a.period?.[mid + d] ?? null;
+    }
+    const was = g.art === 'unlesbar' ? 'Tafel nicht lesbar' : 'nicht gescannt';
+    return { von: Math.round(g.von * 10) / 10, bis: Math.round(g.bis * 10) / 10, art: g.art, viertel: q, text: `${q ? `Viertel ${q}: ` : ''}${was} von ${mm(g.von)} bis ${mm(g.bis)}` };
+  });
 }
 
 /**
@@ -855,5 +973,13 @@ export function verlauf(samples, opts = {}) {
   let last = T - 1;
   while (last > 0 && a.clock.game[last] === null) last--;
   row(last, 'ende');
+  // Abschnitte ohne sichere Ablesungen ausdruecklich in der Liste (nicht still weglassen)
+  const at = (tt) => { let k = 0; while (k + 1 < T && samples[k + 1][0] <= tt) k++; return k; };
+  for (const g of a.luecken || []) {
+    const n0 = rows.length;
+    row(at(g.von), g.art === 'unlesbar' ? 'luecke-unlesbar' : 'luecke-nicht-gescannt', { info: g.text, heim: null, gast: null });
+    Object.assign(rows[n0], { videozeit_s: g.von, videozeit: mmss(g.von) });
+  }
+  rows.sort((p, q) => p.videozeit_s - q.videozeit_s);
   return rows;
 }

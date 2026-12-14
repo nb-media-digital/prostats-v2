@@ -173,3 +173,46 @@ export function findFields(imgs) {
     debug: { groups: groups.map((g) => ({ x: g.x0, y: g.y0, w: g.gw, h: g.gh, n: g.n, change: +g.change.toFixed(3) })) },
   };
 }
+
+/**
+ * Zeigt img dieselbe Tafel wie ref (gleiche Box, gleiche Groesse)? Anteil der Bildpunkte, die sich deutlich
+ * unterscheiden. Dieselbe Tafel: nur die Ziffern aendern sich (meist unter 25 %). Hat sich die Kamera bewegt,
+ * liegt in der Box etwas ganz anderes (meist ueber 50 %).
+ */
+export function boardDiff(ref, img) {
+  if (!ref || !img || ref.width !== img.width || ref.height !== img.height) return 1;
+  const a = ref.data, b = img.data, n = ref.width * ref.height;
+  let diff = 0;
+  for (let p = 0, i = 0; p < n; p++, i += 4) {
+    const ga = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2];
+    const gb = 0.299 * b[i] + 0.587 * b[i + 1] + 0.114 * b[i + 2];
+    if (Math.abs(ga - gb) > 60) diff++;
+  }
+  return diff / n;
+}
+
+/** Bilder behalten, die dieselbe Tafel zeigen wie ref. */
+export function sameBoard(ref, imgs, max = 0.4) {
+  const keep = [], drop = [];
+  for (const im of imgs) (boardDiff(ref, im) <= max ? keep : drop).push(im);
+  return { keep, drop };
+}
+
+/**
+ * Welche Bilder zeigen die Tafel, die in den meisten Bildern an dieser Stelle steht? (ohne Bezugsbild)
+ * Rueckgabe: Array true/false je Bild. Gut fuer Stichproben quer durchs Video, wenn sich die Kamera einmal bewegt hat.
+ */
+export function boardMajority(imgs, max = 0.4) {
+  const n = imgs.length;
+  if (n < 3) return imgs.map((im) => !!im);
+  const near = imgs.map(() => []);
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    if (boardDiff(imgs[i], imgs[j]) <= max) { near[i].push(j); near[j].push(i); }
+  }
+  let best = 0;
+  for (let i = 1; i < n; i++) if (near[i].length > near[best].length) best = i;
+  const ok = imgs.map(() => false);
+  ok[best] = true;
+  for (const j of near[best]) ok[j] = true;
+  return ok;
+}
