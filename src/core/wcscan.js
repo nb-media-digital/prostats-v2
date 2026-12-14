@@ -56,7 +56,7 @@ async function probe(file) {
  * Kamera-Ausgleich: jedes 4. Bild misst Worker 0 die Verschiebung (wie der alte Scan), die anderen übernehmen sie.
  * sets: Feld-Abschnitte [{ ab, fields, stab }] (Kamera hat sich bewegt: ab `ab` eigene Felder); ohne sets gelten fields/stab.
  */
-export function createPool({ n, fields = null, stab = null, sets = null, rot = 0, onRow }) {
+export function createPool({ n, fields = null, stab = null, sets = null, rot = 0, crops = false, onRow }) {
   const url = new URL('./scanworker.js', import.meta.url);
   const S = (sets && sets.length ? sets : [{ ab: 0, fields, stab }]).map((s) => ({ ab: s.ab || 0, fields: s.fields, stab: s.stab || null }));
   const setAt = (t) => { let k = 0; for (let i = 1; i < S.length; i++) if (t >= S[i].ab - 1e-9) k = i; return k; };
@@ -80,7 +80,7 @@ export function createPool({ n, fields = null, stab = null, sets = null, rot = 0
         notify();
       };
     }));
-    w.postMessage({ type: 'init', sets: S, rot });
+    w.postMessage({ type: 'init', sets: S, rot, crops });
     workers.push(w);
   }
   return {
