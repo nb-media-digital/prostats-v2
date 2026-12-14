@@ -190,7 +190,7 @@ export async function fastScan(o) {
  * Worker-Pool mit allen Feld-Abschnitten starten. Kamera-Ausgleich je Abschnitt: Referenzbild an der Stelle, an der
  * die Felder dieses Abschnitts eingerichtet wurden (refT). Rückgabe { pool, stab: true, wenn mind. ein Ausgleich läuft }.
  */
-export async function startPool(ctx, probe, sets, useStab, onRow) {
+export async function startPool(ctx, probe, sets, useStab, onRow, { crops = false } = {}) {
   const list = [];
   let any = false;
   for (const s of sets) {
@@ -206,7 +206,7 @@ export async function startPool(ctx, probe, sets, useStab, onRow) {
     list.push({ ab: s.ab, fields: s.fields, stab });
   }
   const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
-  const pool = createPool({ n: nW, sets: list, rot: probe.video.rotation || 0, onRow });
+  const pool = createPool({ n: nW, sets: list, rot: probe.video.rotation || 0, crops, onRow });
   try { await pool.ready; } catch (e) { pool.terminate(); throw new Error(`Web Worker starten nicht (${e.message})`); }
   return { pool, stab: any };
 }

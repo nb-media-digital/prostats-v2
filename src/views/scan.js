@@ -97,6 +97,9 @@ export function scanPanel(ctx) {
       : sb?.gesucht ? 'Spielbeginn nicht gefunden – „Von“ bitte selbst auf den Sprungball setzen.' : 'Spielbeginn noch nicht gesucht (Reiter „Anzeigetafel“ → „Alles prüfen“).');
   const probeBtn = h('button', { class: 'btn', onClick: () => probeOnly() }, '60-s-Probe');
 
+  const paketBtn = h('button', { class: 'btn', onClick: () => exportPaket() }, 'Tafel-Testpaket exportieren');
+  const paketStop = h('button', { class: 'btn ghost', style: 'display:none' }, 'Abbrechen');
+  const paketStatus = h('p', { class: 'small muted' });
   const el = h('div', { class: 'panel' },
     h('h2', {}, 'Video scannen'),
     h('p', { class: 'hint' }, 'Der Scan liest die Anzeigetafel ab und merkt sich jede Änderung des Spielstands. Alles läuft auf deinem Rechner, ohne Upload und ohne KI-Kosten. Schneller Scan: Das Video wird direkt dekodiert (Hardware) und in mehreren Rechenkernen gleichzeitig gelesen – erst ein Bild pro Sekunde (Schlüsselbilder), dann ±3 s um jede Änderung von Punkten, Uhr und Viertel im eingestellten Abstand. Geht das nicht (z. B. HEVC ohne Unterstützung), spielt die App das Video wie bisher schnell ab. Du kannst pausieren und später fortsetzen.'),
@@ -120,7 +123,32 @@ export function scanPanel(ctx) {
     h('div', { class: 'row' },
       h('button', { class: 'btn', onClick: () => exportVerlauf('csv') }, 'Verlauf als CSV'),
       h('button', { class: 'btn ghost', onClick: () => exportVerlauf('json') }, 'Verlauf als JSON')),
+    h('h3', {}, 'Tafel-Testpaket'),
+    h('p', { class: 'hint small' }, 'Zum Verbessern der Tafel-Erkennung an echten Spielen: eine ZIP-Datei mit Ausschnitten der Anzeigetafel (2 Bilder pro Sekunde je Feld, nur die Tafel, keine Personen), den Feld-Boxen und – falls geladen – dem Spielbericht ohne Namen (nur Nummern, Stände, Spieluhr). Bereich: Von/Bis oben. Dauert mit dem schnellen Weg etwa so lange wie der Scan, mit dem alten Weg deutlich länger. Etwa 40 MB pro Stunde.'),
+    h('div', { class: 'row' }, paketBtn, paketStop), paketStatus,
     fixHost);
+
+  async function exportPaket() {
+    if (!ctx.url) { toast('Bitte zuerst das Video auswählen.', 'err'); return; }
+    if (!Object.keys(game.calibration?.fields || {}).length) { toast('Erst die Anzeigetafel einrichten (Reiter Anzeigetafel).', 'err'); return; }
+    const from = Math.max(0, parseTime(fromInput.value) ?? 0), to = Math.min(ctx.video.duration, parseTime(toInput.value) || ctx.video.duration);
+    if (!(to > from)) { toast('Bereich Von/Bis prüfen.', 'err'); return; }
+    let stopPaket = false;
+    paketStop.onclick = () => { stopPaket = true; };
+    paketBtn.disabled = true; paketStop.style.display = '';
+    paketStatus.textContent = 'Starte …';
+    try {
+      const { exportTestpaket } = await import('./testpaket.js');
+      const res = await exportTestpaket({ ctx, game, from, to, useStab: stabBox.checked, preferFast: fastBox.checked, shouldStop: () => stopPaket,
+        onProgress: (txt, p) => { paketStatus.textContent = `${txt} (${Math.round(p * 100)} %)`; } });
+      download(res.name, res.blob, 'application/zip');
+      paketStatus.textContent = `Fertig: ${res.info.bilder} Zeitpunkte, ${res.info.flimmer} Flimmer-Stellen, ${String(res.info.mb).replace('.', ',')} MB, ${Math.round(res.info.ms / 1000)} s (${res.info.weg === 'webcodecs' ? 'schneller Weg' : 'alter Weg'}). Datei: ${res.name}`;
+      toast('Tafel-Testpaket gespeichert.', 'ok');
+    } catch (err) {
+      paketStatus.textContent = `Nicht fertig: ${err.message}`;
+      toast(`Tafel-Testpaket: ${err.message}`, 'err');
+    } finally { paketBtn.disabled = false; paketStop.style.display = 'none'; }
+  }
 
   function exportVerlauf(kind) {
     const s = game.scan;
