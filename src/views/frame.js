@@ -15,7 +15,7 @@ export function contentRect(video) {
   return { x: (ew - w) / 2, y: (eh - hh) / 2, w, h: hh };
 }
 
-import { edgeMap, stabGeometry, stabTracker } from '../core/stabilize.js';
+import { edgeMap, stabGeometry, stabTracker, matchOffset } from '../core/stabilize.js';
 
 const work = document.createElement('canvas');
 const wctx = work.getContext('2d', { willReadFrequently: true });
@@ -71,6 +71,34 @@ export function createStabilizer(refVideo, fields) {
       return last;
     },
   };
+}
+
+/** Lage der Tafel im aktuellen Bild gegen die Referenz (stabSetup): Rohergebnis von matchOffset (Pixel im Suchbild). */
+export function measureAt(video, setup) {
+  if (!setup || !video.videoWidth) return null;
+  const g = setup.geo;
+  return matchOffset(setup.ref, g.RW, g.RH, edgeMap(grabRect(video, g.srch, g.SW, g.SH).data, g.SW, g.SH), g.SW, g.SH);
+}
+
+/**
+ * Tafel im ganzen Bild suchen (nach einer größeren Kamera-Bewegung, nur Verschiebung, kein Zoom).
+ * Rückgabe { dx, dy, ratio } (normiert, relativ zur Referenzlage) oder null.
+ */
+export function findBoardWide(video, setup) {
+  if (!setup || !video.videoWidth) return null;
+  const g = setup.geo;
+  const W = Math.min(900, Math.round(g.RW / g.box.w)), H = Math.round((W * video.videoHeight) / video.videoWidth);
+  const s = W / (g.RW / g.box.w);                                  // < 1: Bild verkleinert -> Referenz mit verkleinern
+  let ref = setup.ref, rw = g.RW, rh = g.RH;
+  if (s < 0.999) {
+    rw = Math.max(8, Math.round(g.RW * s)); rh = Math.max(8, Math.round(g.RH * s));
+    const r = new Float32Array(rw * rh);
+    for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) r[y * rw + x] = setup.ref[Math.min(g.RH - 1, Math.floor(y / s)) * g.RW + Math.min(g.RW - 1, Math.floor(x / s))];
+    ref = r;
+  }
+  if (rw >= W || rh >= H) return null;
+  const m = matchOffset(ref, rw, rh, edgeMap(grabRect(video, { x: 0, y: 0, w: 1, h: 1 }, W, H).data, W, H), W, H);
+  return { dx: m.fx / W - g.box.x, dy: m.fy / H - g.box.y, ratio: m.ratio };
 }
 
 /** Ein Feld lesen. fast = erst die bewaehrte Einstellung probieren (beim Scannen). */

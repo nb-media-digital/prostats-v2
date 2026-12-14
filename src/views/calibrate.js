@@ -6,27 +6,44 @@ import { h, clear, toast, fmtTime } from '../ui/dom.js';
 import { recognize, addSamples, VARIANTS } from '../core/digits.js';
 import { FIELD_DEFS, readField, shownValue, grab, optsFor, seekTo, readImage, layoutFrom } from './frame.js';
 import { prepare, teachSlots } from '../core/net.js';
-import { findFields } from '../core/board.js';
+import { findFields, sameBoard, boardMajority } from '../core/board.js';
+import { fieldSets, plausibility } from '../core/tafel.js';
+import { checkCard, scanRange } from './tafelcheck.js';
 
 export function calibratePanel(ctx) {
   const { game, video } = ctx;
   const calib = () => game.calibration || { fields: {} };
   let activeKey = 'home', lastRes = null, lastImg = null, checking = false, checkResult = null;
+  // Abschnitt, dessen Felder bearbeitet werden: -1 = Grundfelder, sonst Index in calibration.abschnitte
+  // (eigene Felder ab der Stelle, an der sich die Kamera bewegt hat)
+  let sec = -1;
+  const box = (c) => (sec >= 0 && c.abschnitte?.[sec] ? c.abschnitte[sec] : c);
+  const curFields = () => box(calib()).fields || {};
+  /** Zeitbereich des bearbeiteten Abschnitts innerhalb des Scan-Bereichs. */
+  const secRange = () => {
+    const { von, bis } = scanRange(game, video.duration);
+    const sets = fieldSets(calib()), s = sets.find((x) => x.i === sec) || sets[0];
+    const from = Math.max(von, s.ab), to = Math.min(bis, Number.isFinite(s.bis) ? s.bis : bis);
+    return to - from > 5 ? { from, to } : { from: s.ab, to: Number.isFinite(s.bis) ? s.bis : bis };
+  };
 
   const fieldsEl = h('div', { class: 'fields' });
   const editor = h('div', { class: 'stack' });
   const checkEl = h('div', { class: 'stack' });
   const presetsEl = h('div', { class: 'stack' });
+  const secEl = h('div', { class: 'row sections' });
+  const card = checkCard(ctx, { onSection: (si) => { sec = si; lastRes = null; render(); }, onChange: () => { renderSections(); } });
   const el = h('div', { class: 'panel' },
-    h('h2', {}, 'Anzeigetafel einrichten'),
+    h('h2', {}, 'Anzeigetafel einrichten'), secEl,
     h('p', { class: 'hint' }, 'Spule an eine Stelle, an der die Tafel gut zu sehen ist. Entweder die ganze Tafel markieren (die App findet die Felder selbst) oder je Feld eine Box ziehen: oben und unten eng an den Ziffern, links Platz für eine zweite Ziffer. Danach „20 Stellen prüfen“: Die App findet die Ziffernplätze selbst.'),
-    fieldsEl, editor, checkEl, h('hr', { style: { border: 0, borderTop: '1px solid var(--line)', margin: 0, width: '100%' } }), presetsEl);
+    fieldsEl, editor, checkEl, card.el, h('hr', { style: { border: 0, borderTop: '1px solid var(--line)', margin: 0, width: '100%' } }), presetsEl);
 
   function setField(key, patch) {
     const c = structuredClone(calib());
-    c.fields = c.fields || {};
-    c.fields[key] = { ...(c.fields[key] || {}), ...patch };
-    if (patch.x !== undefined && ctx.video?.videoWidth) c.refT = ctx.video.currentTime;   // Referenzbild fuer den Kamera-Ausgleich
+    const b = box(c);
+    b.fields = b.fields || {};
+    b.fields[key] = { ...(b.fields[key] || {}), ...patch };
+    if (patch.x !== undefined && ctx.video?.videoWidth) b.refT = ctx.video.currentTime;   // Referenzbild fuer den Kamera-Ausgleich
     ctx.save({ calibration: c });
     ctx.redraw();
     ctx.refreshTabs();
@@ -39,7 +56,7 @@ export function calibratePanel(ctx) {
     ctx.draw = {
       temp: null,
       onRect: (rect) => {
-        const old = calib().fields?.[activeKey] || {};
+        const old = curFields()[activeKey] || {};
         // neue Box: gelernte Beispiele bleiben (gleiche Tafel), bewaehrte Einstellung wird neu gesucht
         // neue Box: Ziffernplaetze und Gelerntes passen nicht mehr (andere Lage) -> neu bestimmen
         setField(activeKey, { x: rect.x, y: rect.y, w: rect.w, h: rect.h, samples: [], prefer: null, maxDigits: old.maxDigits || null, layout: null });
@@ -70,30 +87,42 @@ export function calibratePanel(ctx) {
       const v2 = document.createElement('video');
       v2.muted = true; v2.preload = 'auto'; v2.src = ctx.url;
       await new Promise((res) => { v2.onloadeddata = res; v2.onerror = res; });
-      const from = game.scan?.from ?? 0, to = game.scan?.to || video.duration || v2.duration;
-      const imgs = [];
-      for (let i = 0; i < 20; i++) {
-        await seekTo(v2, from + ((i + 0.5) / 20) * (to - from));
-        const img = grab(v2, rect, 240);
-        if (img) imgs.push(img);
+      const { from, to } = secRange();
+      // Bezug: das Bild, auf dem die Box gezogen wurde. Bilder, in denen an dieser Stelle etwas anderes zu sehen ist
+      // (Kamera bewegt, Werbung davor), zaehlen nicht mit – sonst findet die Suche gar nichts.
+      const ref = grab(video, rect, 240);
+      const refT = video.currentTime;
+      const grabAt = async (times) => {
+        const out = [];
+        for (const t of times) { await seekTo(v2, t); const img = grab(v2, rect, 240); if (img) out.push(img); }
+        return out;
+      };
+      let { keep: imgs, drop } = sameBoard(ref, await grabAt(Array.from({ length: 20 }, (_, i) => from + ((i + 0.5) / 20) * (to - from))));
+      if (imgs.length < 10) {
+        // zu wenige passende Bilder: dichter um die Stelle suchen, an der die Box gezogen wurde
+        const a = Math.max(from, refT - 150), b = Math.min(to, refT + 150);
+        const more = sameBoard(ref, await grabAt(Array.from({ length: 16 }, (_, i) => a + ((i + 0.5) / 16) * (b - a))));
+        imgs = imgs.concat(more.keep);
       }
+      if (ref) imgs.push(ref);
       v2.removeAttribute('src');
       const found = findFields(imgs);
       if (!found || (!found.home && !found.clock)) { toast('Auf der Tafel nichts gefunden, das sich im Spiel ändert. Box größer ziehen oder Felder einzeln setzen.', 'err'); return; }
       const c = structuredClone(calib());
-      c.fields = c.fields || {};
+      const bx = box(c);
+      bx.fields = bx.fields || {};
       const names = [];
       for (const k of ['home', 'away', 'clock', 'period', 'foulsHome', 'foulsAway']) {
         const b = found[k];
         if (!b) continue;
-        c.fields[k] = { x: rect.x + b.x * rect.w, y: rect.y + b.y * rect.h, w: b.w * rect.w, h: b.h * rect.h, samples: [], prefer: null, maxDigits: null, layout: null };
+        bx.fields[k] = { x: rect.x + b.x * rect.w, y: rect.y + b.y * rect.h, w: b.w * rect.w, h: b.h * rect.h, samples: [], prefer: null, maxDigits: null, layout: null };
         names.push(FIELD_DEFS[k].label);
       }
-      if (ctx.video?.videoWidth) c.refT = ctx.video.currentTime;
+      if (ctx.video?.videoWidth) bx.refT = ctx.video.currentTime;
       ctx.save({ calibration: c }); ctx.redraw(); ctx.refreshTabs();
-      toast(`Gefunden: ${names.join(', ')}. Bitte kurz im Video prüfen, dann läuft der 20-Stellen-Check.`, 'ok');
+      toast(`Gefunden: ${names.join(', ')}.${drop.length ? ` ${drop.length} von 20 Bildern zeigten an dieser Stelle keine Tafel (Kamera bewegt?) – die Lage-Prüfung unten zeigt, wo.` : ''} Danach: 20-Stellen-Check, Spielbeginn, 3 Stellen bestätigen, Lage der Tafel.`, 'ok');
       finding = false; render();
-      if (c.fields.home && c.fields.away) runCheck();
+      if (bx.fields.home && bx.fields.away) { await runCheck(); card.runAll({ start: sec < 0 }); }
     } finally { finding = false; render(); }
   }
 
@@ -104,7 +133,7 @@ export function calibratePanel(ctx) {
   const statusLine = h('div', { class: 'small muted' }, '');
 
   function drawPreview() {
-    const f = calib().fields?.[activeKey];
+    const f = curFields()[activeKey];
     if (!f || !video.videoWidth) { bigValue.textContent = '–'; statusLine.textContent = ''; return; }
     const { img, res } = readField(video, activeKey, f);
     if (!img || !res) return;
@@ -141,7 +170,7 @@ export function calibratePanel(ctx) {
 
   const valueEls = {};
   function updateFieldValues() {
-    const fields = calib().fields || {};
+    const fields = curFields();
     for (const k of Object.keys(FIELD_DEFS)) {
       if (!valueEls[k]) continue;
       if (!fields[k] || !video.videoWidth) { valueEls[k].textContent = fields[k] ? 'gesetzt' : 'fehlt'; continue; }
@@ -152,7 +181,7 @@ export function calibratePanel(ctx) {
 
   // ---------- Beibringen ----------
   function teach(input) {
-    const f = calib().fields?.[activeKey];
+    const f = curFields()[activeKey];
     const want = input.value.replace(/[^\d.]/g, '');
     if (!f || !lastImg) return;
     if (!want) return toast('Bitte die richtige Zahl eintragen (bei der Uhr ohne Doppelpunkt, z. B. 216 für 2:16).', 'err');
@@ -185,45 +214,62 @@ export function calibratePanel(ctx) {
   //    deiner Tafel und liest sofort alle Kacheln neu.
   let selected = null;
   async function runCheck() {
-    const fields = calib().fields || {};
+    const fields = curFields();
     if (!fields.home || !fields.away) return toast('Erst Heim- und Gast-Box setzen.', 'err');
     if (!ctx.url || checking) return;
     checking = true; selected = null; renderCheck();
     const v2 = document.createElement('video');
     v2.muted = true; v2.preload = 'auto'; v2.src = ctx.url;
     await new Promise((res) => { v2.onloadeddata = res; v2.onerror = res; });
-    const from = game.scan?.from ?? 0, to = game.scan?.to || video.duration || v2.duration;
+    const { from, to } = secRange();
     const N = 20, points = [];
     const keys = Object.keys(FIELD_DEFS).filter((k) => fields[k]);
+    // Umriss aller Felder: daran sieht man, ob an der Stelle ueberhaupt die Tafel steht (Kamera bewegt?)
+    const fx = keys.map((k) => fields[k]);
+    const ox0 = Math.min(...fx.map((f) => f.x)), oy0 = Math.min(...fx.map((f) => f.y));
+    const outer = { x: ox0, y: oy0, w: Math.max(...fx.map((f) => f.x + f.w)) - ox0, h: Math.max(...fx.map((f) => f.y + f.h)) - oy0 };
     for (let i = 0; i < N && checking; i++) {
       const t = from + ((i + 0.5) / N) * (to - from);
       await seekTo(v2, t);
-      const p = { t, read: {}, thumbs: {} };
+      const p = { t, read: {}, thumbs: {}, tafel: grab(v2, outer, 48) };
       for (const k of keys) { const img = grab(v2, fields[k]); if (img) p.thumbs[k] = img; }
       points.push(p);
       checkResult = { points, done: false };
       renderCheck();
     }
     v2.removeAttribute('src');
-    // feste Ziffernplaetze je Feld aus allen 20 Bildern
+    // Stellen ohne Tafel an dieser Stelle markieren; sie zaehlen beim Einmessen nicht mit
+    const ok = boardMajority(points.map((p) => p.tafel));
+    points.forEach((p, i) => { p.fremd = !ok[i]; });
+    // feste Ziffernplaetze je Feld aus allen 20 Bildern (nur die mit Tafel)
     const c = structuredClone(calib());
+    const layoutCheck = {};
     for (const k of keys) {
       // Feinsuche dauert ein paar Sekunden je Feld: Hinweis zeigen und dem Browser Zeit zum Zeichnen geben
       checkResult = { points, done: false, status: `Suche die Ziffernplätze: ${FIELD_DEFS[k].label} …` };
       renderCheck();
       await new Promise((r) => setTimeout(r, 30));
-      const layout = layoutFrom(points.map((p) => p.thumbs[k]).filter(Boolean), k, c.fields[k]);
-      if (layout?.slots?.length) c.fields[k].layout = layout;
+      const imgs = points.filter((p) => !p.fremd).map((p) => p.thumbs[k]).filter(Boolean);
+      const f = box(c).fields[k];
+      const layout = layoutFrom(imgs, k, f);
+      // Gegenprobe: feste Ziffernplätze nur, wenn sie in den Stichproben plausibler lesen als ohne
+      // (falsch gesetzte Plätze lesen sonst überall dasselbe, z. B. „3“ statt 12, 0, 5, 9 …)
+      const reads = (L) => imgs.map((im) => { const r = readImage(im, k, { ...f, layout: L }); return r?.ok || (FIELD_DEFS[k].clock && r?.text) ? r.text : null; });
+      const clk = { clock: !!FIELD_DEFS[k].clock };
+      const mit = layout?.slots?.length ? plausibility(reads(layout), clk) : -1, ohne = plausibility(reads(null), clk);
+      f.layout = mit >= ohne + 2 ? layout : null;
+      layoutCheck[k] = { mit, ohne, genommen: !!f.layout };
     }
     ctx.save({ calibration: c });
     checking = false;
-    checkResult = { points, done: true };
+    checkResult = { points, done: true, layoutCheck };
+    console.info('Ziffernplätze (Gegenprobe mit/ohne):', JSON.stringify(layoutCheck));
     rereadAll();
   }
 
   function rereadAll() {
     if (!checkResult) return;
-    const fields = calib().fields || {};
+    const fields = curFields();
     for (const p of checkResult.points) for (const k of Object.keys(p.thumbs)) if (fields[k]) p.read[k] = readImage(p.thumbs[k], k, fields[k]);
     renderCheck();
     drawPreview();
@@ -233,7 +279,7 @@ export function calibratePanel(ctx) {
     const c = structuredClone(calib());
     let taught = 0;
     for (const [k, raw] of Object.entries(values)) {
-      const f = c.fields[k], img = p.thumbs[k], text = String(raw ?? '').replace(/[^\d.]/g, '');
+      const f = box(c).fields?.[k], img = p.thumbs[k], text = String(raw ?? '').replace(/[^\d.]/g, '');
       if (!f || !img || !text) continue;
       if (f.layout?.slots?.length) {
         const r = teachSlots(prepare(img), f.layout, text, f.samples || []);
@@ -266,7 +312,13 @@ export function calibratePanel(ctx) {
       cv.style.height = `${height}px`; cv.style.width = 'auto';
       return cv;
     };
+    const fremd = pts.filter((p) => p.fremd).length;
     pts.forEach((p, idx) => {
+      if (p.fremd) {
+        grid.append(h('button', { class: `check-item bad ${selected === idx ? 'sel' : ''}`, title: 'An dieser Stelle steht die Tafel nicht in der Box', onClick: () => { selected = null; video.pause(); ctx.seek(p.t); renderCheck(); } },
+          h('div', { class: 'thumbs' }, thumb(p.tafel, 28)), h('div', { class: 'small' }, 'keine Tafel'), h('div', { class: 'small muted num' }, fmtTime(p.t))));
+        return;
+      }
       const hv = p.read.home, av = p.read.away;
       const okH = hv?.ok && hv.conf >= 0.6, okA = av?.ok && av.conf >= 0.6;
       // Punkte duerfen im Spiel nicht weniger werden: Ruecksprung = verdaechtig
@@ -282,8 +334,8 @@ export function calibratePanel(ctx) {
       h('div', { class: 'num' }, `${shownValue('home', hv) ?? '?'} : ${shownValue('away', av) ?? '?'}`),
       h('div', { class: 'small muted num' }, fmtTime(p.t))));
     });
-    checkEl.append(h('div', { class: `small ${sure >= pts.length * 0.8 ? '' : 'warn-text'}` },
-      checkResult.status || `${sure} von ${pts.length} Stellen sicher gelesen${checkResult.done ? '' : ' …'}`), grid);
+    checkEl.append(h('div', { class: `small ${sure >= (pts.length - fremd) * 0.8 ? '' : 'warn-text'}` },
+      checkResult.status || `${sure} von ${pts.length - fremd} Stellen sicher gelesen${checkResult.done ? '' : ' …'}${fremd ? ` · an ${fremd} Stelle(n) steht die Tafel nicht in der Box (Kamera bewegt?) – „Lage der Tafel“ unten zeigt, ab wann` : ''}`), grid);
     // Korrektur-Feld fuer die gewaehlte Kachel
     if (selected !== null && pts[selected] && checkResult.done) {
       const p = pts[selected];
@@ -319,7 +371,8 @@ export function calibratePanel(ctx) {
   // ---------- Aufbau ----------
   function render() {
     clear(fieldsEl);
-    const fields = calib().fields || {};
+    renderSections();
+    const fields = curFields();
     for (const [k, def] of Object.entries(FIELD_DEFS)) {
       valueEls[k] = h('span', { class: 'v' }, fields[k] ? '…' : 'fehlt');
       fieldsEl.append(h('button', {
@@ -336,7 +389,7 @@ export function calibratePanel(ctx) {
     editor.append(h('div', { class: 'row' },
       h('button', { class: 'btn', onClick: startDraw }, f ? `${FIELD_DEFS[activeKey].label}: Box neu ziehen` : `${FIELD_DEFS[activeKey].label}: Box ziehen`),
       f ? h('button', { class: 'btn ghost', onClick: () => {
-        const c = structuredClone(calib()); delete c.fields[activeKey];
+        const c = structuredClone(calib()); delete box(c).fields[activeKey];
         ctx.save({ calibration: c }); ctx.redraw(); ctx.refreshTabs(); render();
       } }, 'Box entfernen') : null));
     if (f) {
@@ -358,7 +411,27 @@ export function calibratePanel(ctx) {
     }
     updateFieldValues();
     renderCheck();
+    card.render();
     renderPresets();
+  }
+
+  // Abschnitte: eigene Felder ab der Stelle, an der sich die Kamera bewegt hat
+  function renderSections() {
+    clear(secEl);
+    const sets = fieldSets(calib());
+    if (sets.length < 2) { secEl.style.display = 'none'; return; }
+    secEl.style.display = '';
+    secEl.append(h('span', { class: 'small muted' }, 'Felder für:'));
+    for (const s of sets) {
+      secEl.append(h('button', { class: `btn sm ${s.i === sec ? 'primary' : ''}`, 'aria-pressed': String(s.i === sec),
+        onClick: () => { sec = s.i; lastRes = null; video.pause(); ctx.seek(Number.isFinite(s.refT) ? s.refT : s.ab + 3); render(); } },
+      s.i < 0 ? `Start (ab ${fmtTime(0)})` : `ab ${fmtTime(s.ab)}`));
+    }
+    if (sec >= 0) secEl.append(h('button', { class: 'btn sm ghost danger', onClick: () => {
+      if (!confirm('Diesen Abschnitt löschen? Ab dort gelten dann wieder die Felder davor.')) return;
+      const c = structuredClone(calib()); c.abschnitte.splice(sec, 1); sec = -1;
+      ctx.save({ calibration: c }); ctx.redraw(); ctx.refreshTabs(); render();
+    } }, 'Abschnitt löschen'));
   }
 
   // Hallen-Vorlagen: Boxen und Gelerntes einmal einrichten, fuer jedes Spiel aus derselben Halle wiederverwenden
@@ -414,5 +487,5 @@ export function calibratePanel(ctx) {
 
   const off = ctx.onFrame(() => drawPreview());
   render();
-  return { el, destroy() { off(); checking = false; ctx.draw = null; ctx.stage.classList.remove('drawing'); } };
+  return { el, destroy() { off(); card.destroy(); checking = false; ctx.draw = null; ctx.stage.classList.remove('drawing'); } };
 }

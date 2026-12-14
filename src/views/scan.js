@@ -9,7 +9,9 @@ import { loadPaddle, paddleRead } from '../core/paddle.js';
 import { correctionCard, exportTraining } from './correct.js';
 import { probeVideo } from '../core/wcscan.js';
 import { phaseTimer } from '../core/scanplan.js';
-import { fastScan } from './scanfast.js';
+import { fastScan, fastProbe } from './scanfast.js';
+import { fieldSets, setIndexAt, splitAtSets, confirmState, probeSummary, mmss } from '../core/tafel.js';
+import { openVideo, readTimes } from './tafelcheck.js';
 
 /** Namen der Messphasen (Anzeige). */
 const PHASEN = { laden: 'Laden', grob: 'Grobdurchgang (Schlüsselbilder)', fein: 'Feindurchgang (±3 s um Änderungen)', zweit: 'PaddleOCR', zweit_rechenzeit: 'PaddleOCR (parallel zum Lesen)', lesen: 'Abspielen + Lesen', nachlesen: 'Lücken nachlesen', verlauf: 'Verlauf berechnen' };
@@ -27,7 +29,9 @@ export function scanPanel(ctx) {
   const { game } = ctx;
   let running = false, stopFlag = false;
 
-  const fromInput = h('input', { type: 'text', value: fmtTime(game.scan?.from ?? 0), style: { width: '90px' }, 'aria-label': 'Start' });
+  // Von: gescannter Bereich oder – vor dem ersten Scan – der gefundene Spielbeginn (Aufwärmen wird übersprungen)
+  const sb = game.calibration?.spielbeginn;
+  const fromInput = h('input', { type: 'text', value: fmtTime(game.scan?.samples?.length ? (game.scan.from ?? 0) : (sb?.von ?? game.scan?.from ?? 0)), style: { width: '90px' }, 'aria-label': 'Start' });
   const toInput = h('input', { type: 'text', value: game.scan?.to ? fmtTime(game.scan.to) : '', placeholder: 'Ende', style: { width: '90px' }, 'aria-label': 'Ende' });
   const stepSel = h('select', { 'aria-label': 'Ablesungen pro Sekunde' },
     h('option', { value: '1' }, '1 Ablesung pro Sekunde'),
@@ -85,16 +89,25 @@ export function scanPanel(ctx) {
   const nowBox = h('div', { class: 'now-box' });
   const oldHint = h('div');
   const fixHost = h('div');
+  const gateEl = h('div');
+  const probeEl = h('div', { class: 'stack' });
+  const gapEl = h('div');
+  const beginLine = h('div', { class: 'small muted' },
+    sb?.t != null ? `Spielbeginn bei ${fmtTime(sb.t)} (Uhr läuft von ${mmss(sb.len || 600)} an, Stand 0:0) – „Von“ steht kurz davor, Aufwärmen wird übersprungen.`
+      : sb?.gesucht ? 'Spielbeginn nicht gefunden – „Von“ bitte selbst auf den Sprungball setzen.' : 'Spielbeginn noch nicht gesucht (Reiter „Anzeigetafel“ → „Alles prüfen“).');
+  const probeBtn = h('button', { class: 'btn', onClick: () => probeOnly() }, '60-s-Probe');
 
   const el = h('div', { class: 'panel' },
     h('h2', {}, 'Video scannen'),
     h('p', { class: 'hint' }, 'Der Scan liest die Anzeigetafel ab und merkt sich jede Änderung des Spielstands. Alles läuft auf deinem Rechner, ohne Upload und ohne KI-Kosten. Schneller Scan: Das Video wird direkt dekodiert (Hardware) und in mehreren Rechenkernen gleichzeitig gelesen – erst ein Bild pro Sekunde (Schlüsselbilder), dann ±3 s um jede Änderung von Punkten, Uhr und Viertel im eingestellten Abstand. Geht das nicht (z. B. HEVC ohne Unterstützung), spielt die App das Video wie bisher schnell ab. Du kannst pausieren und später fortsetzen.'),
     h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Von'), fromInput, h('span', { class: 'small muted' }, 'bis'), toInput, stepSel, trackSel),
+    beginLine,
     h('div', { class: 'row' }, fastLabel), wayLine,
     h('div', { class: 'row' }, paddleLabel),
     h('div', { class: 'row' }, stabLabel),
-    h('div', { class: 'row' }, startBtn, resumeBtn, stopBtn),
-    progress, status, live, measureBox, oldHint, stats,
+    gateEl,
+    h('div', { class: 'row' }, startBtn, resumeBtn, stopBtn, probeBtn),
+    progress, status, live, probeEl, measureBox, oldHint, stats, gapEl,
     h('h3', {}, 'Spielstand-Verlauf'),
     nowBox,
     chart,
@@ -135,6 +148,21 @@ export function scanPanel(ctx) {
     if (!f.home || !f.away) { toast('Bitte zuerst unter „Anzeigetafel“ die Boxen für Heim und Gast setzen.', 'err'); return false; }
     return true;
   }
+  /** Neuer Scan erst, wenn Heim, Gast und Uhr an mindestens einer Stelle bestätigt sind (je Abschnitt). */
+  function gateOk({ quiet = false } = {}) {
+    const st = confirmState(game.calibration);
+    if (!st.ok && !quiet) toast('Erst unter „Anzeigetafel“ Heim, Gast und Uhr an einer Stelle bestätigen.', 'err');
+    return st.ok;
+  }
+  function renderGate() {
+    clear(gateEl);
+    const st = confirmState(game.calibration);
+    const sets = fieldSets(game.calibration);
+    if (st.ok) return;
+    gateEl.append(h('div', { class: 'card warn-box stack' },
+      h('div', { class: 'small' }, h('b', {}, 'Scan noch gesperrt: '), `Unter „Anzeigetafel“ ${st.fehlt.map((x) => (sets.length > 1 ? `ab ${fmtTime(x.ab)}: ${x.text}` : x.text)).join(' · ')} an mindestens einer Stelle bestätigen. So scannt die App keine Stunde mit falsch gesetzten Boxen.`),
+      h('div', { class: 'row' }, h('button', { class: 'btn sm primary', onClick: () => ctx.showTab('calib') }, 'Zur Anzeigetafel'))));
+  }
 
   // Noch zu scannende Abschnitte: bei "Fortsetzen" aus dem gesicherten Stand, sonst der ganze Bereich
   function todoOf(prev, from, to, step) {
@@ -156,12 +184,20 @@ export function scanPanel(ctx) {
     return out.filter((x) => x.length);
   }
 
-  async function start(resume, { forceOld = false, asked = false } = {}) {
+  async function start(resume, { forceOld = false, asked = false, skipProbe = false } = {}) {
     if (running || !check()) return;
+    if (!resume && !gateOk()) { renderGate(); return; }
     const prev = game.scan;
     if (!resume && !asked && prev?.samples?.length && !confirm('Vorhandenen Scan verwerfen und neu starten?')) return;
     // Weg wählen: schnell (WebCodecs), wenn möglich – beim Fortsetzen derselbe Weg wie vorher
     const pr = await probeVideo(ctx.file);
+    // 60-Sekunden-Probe vor dem großen Scan: unter 90 % lesbar → erst einrichten
+    if (!resume && !skipProbe) {
+      const from0 = Math.max(0, parseTime(fromInput.value) ?? 0), to0 = Math.min(ctx.video.duration, parseTime(toInput.value) || ctx.video.duration);
+      const sum = await runProbe(pr, from0, to0, Number(stepSel.value), { forceOld });
+      if (!sum) return;
+      if (!sum.ok) { renderProbe(sum, true); return; }
+    }
     const fastOk = !forceOld && fastBox.checked && pr.ok;
     if (resume ? prev?.weg === 'webcodecs' && fastOk : fastOk) return startFast(resume, pr);
     if (!forceOld && fastBox.checked && !pr.ok) toast(`Schneller Scan nicht möglich: ${pr.reason}. Es läuft der alte Weg.${pr.hint ? ` Tipp: ${pr.hint}.` : ''}`, 'info');
@@ -176,7 +212,9 @@ export function scanPanel(ctx) {
     if (!todo.length) return toast('Scan ist schon fertig.', 'ok');
     const fast = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
     const nTracks = fast ? Math.max(1, Number(trackSel.value) || 1) : 1;
-    const plan = splitTodo(todo, nTracks);
+    // Feld-Abschnitte (Kamera bewegt): Stücke an den Grenzen teilen, jedes Stück liest mit den Feldern seines Abschnitts
+    const sets = fieldSets(game.calibration);
+    const plan = splitTodo(splitAtSets(todo, sets).map(([a, b]) => [a, b]), nTracks);
     const totalTodo = todo.reduce((s, [a, b]) => s + (b - a), 0);
 
     running = true; stopFlag = false; updateButtons();
@@ -223,15 +261,21 @@ export function scanPanel(ctx) {
         }
       } finally { pumping = false; }
     }
-    // Kamera-Ausgleich: Referenzbild der Tafel an der Stelle, an der sie eingerichtet wurde
-    let stab = null;
-    if (stabBox.checked) {
-      try {
-        const refT = Number.isFinite(calibration.refT) ? calibration.refT : video.currentTime;
-        if (Math.abs(video.currentTime - refT) > 0.3) await seekTo(video, refT);
-        stab = createStabilizer(video, calibration.fields);
-      } catch { stab = null; }
+    // Kamera-Ausgleich je Feld-Abschnitt: Referenzbild der Tafel an der Stelle, an der sie eingerichtet wurde
+    const csets = fieldSets(calibration);
+    const stabs = [];
+    for (const s of csets) {
+      let st = null;
+      if (stabBox.checked && Object.keys(s.fields || {}).length) {
+        try {
+          const refT = Number.isFinite(s.refT) ? s.refT : s.ab > 0 ? s.ab + 2 : video.currentTime;
+          if (Math.abs(video.currentTime - refT) > 0.3) await seekTo(video, refT);
+          st = createStabilizer(video, s.fields);
+        } catch { st = null; }
+      }
+      stabs.push(st);
     }
+    const stab = stabs.some(Boolean) ? stabs : null;
     const tracks = plan.map((chunks, i) => {
       let v = video;
       if (i > 0) {
@@ -239,11 +283,17 @@ export function scanPanel(ctx) {
         v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = ctx.url;
         strip.append(h('div', { class: 'track' }, v, h('span', { class: 'small' }, `Spur ${i + 1}`)));
       }
-      return { v, chunks, pos: chunks[0][0], reader: createReader(calibration.fields, { learn: false, stab }), last: null, rate: 16 };
+      return { v, chunks, pos: chunks[0][0], readers: {}, last: null, rate: 16 };
     });
+    // Leser je Feld-Abschnitt (eigene Felder, eigener Kamera-Ausgleich)
+    const readerFor = (tr, tt) => {
+      const si = setIndexAt(csets, tt);
+      if (!tr.readers[si]) tr.readers[si] = createReader(csets[si].fields, { learn: false, stab: stabs[si] });
+      return tr.readers[si];
+    };
 
     const onSample = (tr, t) => {
-      const { row: r, res: rr, crops, shift } = tr.reader.read(tr.v);
+      const { row: r, res: rr, crops, shift } = readerFor(tr, t).read(tr.v);
       if (shift && (Math.abs(shift.dx) > 0.002 || Math.abs(shift.dy) > 0.002)) tr.shift = shift; else tr.shift = null;
       const smp = [Math.round(t * 100) / 100, ...r];
       samples.push(smp);
@@ -373,6 +423,64 @@ export function scanPanel(ctx) {
     toast(stopFlag ? 'Scan pausiert und gesichert.' : `Scan fertig.${pDone ? ` Zweitmeinung an ${pDone} unsicheren Stellen.` : ''}`, 'ok');
   }
 
+  /**
+   * 60-Sekunden-Probe: liest die erste Minute ab Spielbeginn (schneller Weg, sonst Video springen) und wertet aus,
+   * wie viel lesbar war. Ergebnis in calibration.probe (Prüfbericht) und als Kasten über dem Ergebnis.
+   */
+  async function runProbe(pr, from, to, step, { forceOld = false } = {}) {
+    if (running) return null;
+    const c = game.calibration || {};
+    const beginn = c.spielbeginn?.t;
+    const a = Number.isFinite(beginn) && beginn >= from - 1 && beginn < to - 10 ? beginn : from;
+    const b = Math.min(to, a + 60);
+    running = true; updateButtons();
+    status.textContent = `60-Sekunden-Probe ab ${fmtTime(a)} …`;
+    const t0 = performance.now();
+    let samples = null, shifts = [], weg = 'video';
+    try {
+      if (!forceOld && fastBox.checked && pr.ok) {
+        try { ({ samples, shifts } = await fastProbe({ ctx, probe: pr, calibration: structuredClone(c), from: a, to: b, step: Math.min(step, 1), useStab: stabBox.checked })); weg = 'webcodecs'; } catch { samples = null; }
+      }
+      if (!samples) {
+        const v2 = await openVideo(ctx.url);
+        try {
+          const times = [];
+          for (let t = a; t <= b; t += Math.max(1, step)) times.push(t);
+          samples = (await readTimes(v2, structuredClone(c), times, { onProgress: (i, n) => { status.textContent = `60-Sekunden-Probe: ${i}/${n} …`; } })).map((r) => r.sample);
+        } finally { v2.removeAttribute('src'); v2.load(); }
+      }
+    } finally { running = false; updateButtons(); }
+    const sum = probeSummary(samples, { shifts });
+    sum.von = a; sum.bis = b; sum.weg = weg; sum.ms = Math.round(performance.now() - t0);
+    const c2 = structuredClone(game.calibration || {});
+    c2.probe = { am: new Date().toISOString(), von: a, bis: b, weg, n: sum.n, gesamt: Math.round(sum.gesamt * 1000) / 1000, felder: sum.felder, hinweise: sum.hinweise, ms: sum.ms };
+    ctx.save({ calibration: c2 });
+    status.textContent = '';
+    renderProbe(sum, false);
+    return sum;
+  }
+  async function probeOnly() {
+    if (running || !check()) return;
+    const pr = await probeVideo(ctx.file);
+    await runProbe(pr, Math.max(0, parseTime(fromInput.value) ?? 0), Math.min(ctx.video.duration, parseTime(toInput.value) || ctx.video.duration), Number(stepSel.value));
+  }
+  function renderProbe(sum, blocked) {
+    clear(probeEl);
+    if (!sum) return;
+    const pct = (v) => `${Math.round((v || 0) * 100)} %`;
+    const f = sum.felder || {};
+    probeEl.append(h('div', { class: `card stack ${sum.ok ? '' : 'warn-box'}` },
+      h('div', { class: 'small' }, h('b', {}, `60-Sekunden-Probe (${fmtTime(sum.von)}–${fmtTime(sum.bis)}): ${pct(sum.gesamt)} lesbar`),
+        ` · Heim ${pct(f.home?.lesbar)} · Gast ${pct(f.away?.lesbar)} · Uhr ${pct(f.clock?.lesbar)} · ${sum.n} Bilder in ${(sum.ms / 1000).toFixed(1).replace('.', ',')} s`),
+      sum.ok ? h('div', { class: 'small muted' }, 'Gut – der große Scan lohnt sich.')
+        : h('div', { class: 'stack' },
+          h('div', { class: 'small' }, 'Unter 90 % – bitte erst einrichten, bevor eine Stunde gescannt wird:'),
+          h('ul', { class: 'small', style: { margin: 0, paddingLeft: '18px' } }, ...sum.hinweise.map((x) => h('li', {}, x))),
+          h('div', { class: 'row' },
+            h('button', { class: 'btn sm primary', onClick: () => ctx.showTab('calib') }, 'Zur Anzeigetafel'),
+            blocked ? h('button', { class: 'btn sm ghost', onClick: () => { clear(probeEl); start(false, { asked: true, skipProbe: true }); } }, 'Trotzdem scannen') : null))));
+  }
+
   /** Schneller Scan (WebCodecs). Bei einem Fehler unterwegs: Hinweis und alter Weg. */
   async function startFast(resume, pr) {
     const prev = game.scan;
@@ -398,7 +506,7 @@ export function scanPanel(ctx) {
     } catch (err) {
       running = false; updateButtons();
       toast(`Schneller Scan abgebrochen (${err.message}). Es läuft der alte Weg.`, 'err');
-      return start(false, { forceOld: true, asked: true });
+      return start(false, { forceOld: true, asked: true, skipProbe: true });
     }
     const phasen = timer.result();
     const ms = Date.now() - runStart;
@@ -440,7 +548,8 @@ export function scanPanel(ctx) {
 
   function updateButtons() {
     const s = game.scan;
-    startBtn.disabled = running;
+    startBtn.disabled = running || !gateOk({ quiet: true });
+    probeBtn.disabled = running;
     resumeBtn.style.display = !running && s?.samples?.length && !s.finished ? '' : 'none';
     stopBtn.style.display = running ? '' : 'none';
     if (!running && s && s.weg === 'webcodecs' && !s.finished) {
@@ -483,7 +592,27 @@ export function scanPanel(ctx) {
       stats.append(h('p', { class: 'hint small', style: { gridColumn: '1 / -1' } }, 'Tipp: Play-by-Play hochladen (Tab „Spielbericht“) – dann misst die App hier die echte Genauigkeit des Scans.'));
     }
     if (readable < 0.6) stats.append(h('p', { class: 'hint', style: { gridColumn: '1 / -1', color: 'var(--warn)' } }, 'Viele Ablesungen sind unlesbar. Mach unter „Anzeigetafel“ den 20-Stellen-Check und bring der Erkennung falsch gelesene Stellen bei.'));
+    renderGaps();
     drawChart(ch);
+  }
+
+  /** Abschnitte ohne sichere Ablesungen – ausdrücklich zeigen, nie still überspringen. */
+  function renderGaps() {
+    clear(gapEl);
+    const s = game.scan;
+    if (!s?.samples?.length) return;
+    const a = analyse(s.samples, scoreOpts(game));
+    const L = a.luecken || [];
+    const info = a.beginn != null && !Number.isFinite(game.calibration?.spielbeginn?.t) ? h('div', { class: 'small muted' }, `Spielbeginn laut Uhr: ${fmtTime(a.beginn)} (davor zählt der Verlauf nicht).`) : null;
+    if (!L.length) { if (info) gapEl.append(info); if (s.finished) gapEl.append(h('div', { class: 'small muted' }, '✓ Keine Lücken: überall sichere Ablesungen.')); return; }
+    const sum = Math.round(L.reduce((x, g) => x + (g.bis - g.von), 0));
+    gapEl.append(h('div', { class: 'card warn-box stack' },
+      h('div', { class: 'small' }, h('b', {}, `Achtung: ${L.length} ${L.length === 1 ? 'Abschnitt' : 'Abschnitte'} ohne sichere Ablesungen (${fmtTime(sum)} Video)`), ' – dort fehlen Körbe oder ihre Zeit ist unsicher.'),
+      ...L.map((g) => h('div', { class: 'row' },
+        h('span', { class: 'small' }, g.text),
+        h('button', { class: 'btn sm ghost', onClick: () => { ctx.video.pause(); ctx.seek(g.von + 2); } }, 'Hin'))),
+      h('div', { class: 'small muted' }, 'Tipp: Ist die Tafel dort verschoben, unter „Anzeigetafel“ → „Lage prüfen“ und dort neu markieren; danach den Abschnitt neu scannen.'),
+      info));
   }
 
   function drawChart(ch = null) {
@@ -584,7 +713,8 @@ export function scanPanel(ctx) {
       h('div', { class: 'now-item' }, h('div', { class: 'l' }, 'Viertel'), h('div', { class: 'v num' }, a.period[lo] ?? '–')),
       ...(fh !== null || fa !== null ? [h('div', { class: 'now-item' }, h('div', { class: 'l' }, `Teamfouls ${game.heim || 'Heim'} : ${game.gast || 'Gast'}`), h('div', { class: 'v num' }, foul(fh), ' : ', foul(fa)))] : []));
   }
-  renderMeasure(); updateWay();
+  renderMeasure(); updateWay(); renderGate();
+  if (game.calibration?.probe && !game.scan?.samples?.length) renderProbe({ ...game.calibration.probe, ok: game.calibration.probe.gesamt >= 0.9 }, false);
   const off = ctx.onFrame(() => { const opts = scoreOpts(game); drawChart(game.scan?.samples?.length ? scoreChanges(game.scan.samples, opts) : null); renderNow(); });
 
   updateButtons();

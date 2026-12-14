@@ -8,6 +8,7 @@ import { grab, FIELD_DEFS } from './frame.js';
 import { prepare, teachSlots } from '../core/net.js';
 import { smoothSamples } from '../core/timeline.js';
 import { scoreOpts } from '../core/gameopts.js';
+import { fieldSets, setIndexAt } from '../core/tafel.js';
 
 const KEYS = ['home', 'away', 'clock', 'foulsHome', 'foulsAway'];
 const SHORT = { home: 'h', away: 'a', clock: 'c', foulsHome: 'fh', foulsAway: 'fa', shot: 's' };
@@ -22,7 +23,9 @@ function toDataUrl(img) {
 export function correctionCard(ctx, { onDone = () => {} } = {}) {
   const { game, video } = ctx;
   const t = video.currentTime;
-  const fields = game.calibration?.fields || {};
+  // Felder des Abschnitts an dieser Stelle (Kamera bewegt: ab dort eigene Felder)
+  const sets0 = fieldSets(game.calibration), si = setIndexAt(sets0, t);
+  const fields = sets0[si].fields || {};
   const samples = game.scan?.samples || [];
   const sm = samples.length ? smoothSamples(samples, scoreOpts(ctx.game)) : null;
   let idx = -1;
@@ -50,7 +53,7 @@ export function correctionCard(ctx, { onDone = () => {} } = {}) {
     for (const k of Object.keys(inputs)) {
       const raw = inputs[k].value.trim();
       if (raw === '' || String(curVal[k] ?? '') === raw) continue;          // unveraendert = stimmt schon
-      const f = calib.fields[k];
+      const set = fieldSets(calib)[si], f = (set.i < 0 ? calib.fields : calib.abschnitte[set.i].fields)?.[k];
       const text = raw.replace(/[^\d.]/g, '');
       if (f?.layout?.slots?.length && text) {
         const r = teachSlots(prepare(imgs[k]), f.layout, text, f.samples || []);

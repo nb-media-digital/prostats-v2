@@ -62,6 +62,14 @@ export function pruefPanel(ctx) {
       stat(endText(rep.endstand), rep.endstand.gleich === null ? 'Endstand Tafel' : rep.endstand.gleich ? 'Endstand Tafel = Bericht' : 'Endstand Tafel ≠ Bericht'));
     el.append(stats);
 
+    // Abschnitte ohne sichere Ablesungen (aus dem Verlauf, nie still übersprungen)
+    const L = rep.tafel.luecken || [];
+    if (L.length) {
+      const mm = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+      el.append(h('div', { class: 'card warn-box stack' }, h('div', { class: 'small' }, h('b', {}, `${L.length} ${L.length === 1 ? 'Abschnitt' : 'Abschnitte'} ohne sichere Ablesungen (${dur(rep.tafel.luecken_s)})`)),
+        ...L.map((g) => h('div', { class: 'small' }, `${g.viertel ? `Viertel ${g.viertel}: ` : ''}${g.art === 'unlesbar' ? 'Tafel nicht lesbar' : 'nicht gescannt'} von ${mm(g.von_s)} bis ${mm(g.bis_s)}`))));
+    }
+
     // Gründe
     const gr = Object.entries(k.nicht_zugeordnet.gruende);
     if (gr.length) {

@@ -9,6 +9,7 @@ import { eventsPanel } from './events.js';
 import { pruefPanel } from './pruefung.js';
 
 import { fileCache } from '../core/files.js';
+import { fieldsAt } from '../core/tafel.js';
 
 export async function renderGame(root, id) {
   const game = await store.db.get(id);
@@ -148,8 +149,10 @@ export async function renderGame(root, id) {
     timeEl.textContent = `${fmtTime(t)} / ${fmtTime(d)}`;
     if (d && document.activeElement !== seekbar) seekbar.value = Math.round((t / d) * 1000);
   }
+  let lastSet = -2;
   video.addEventListener('timeupdate', () => {
     updateTime();
+    if (game.calibration?.abschnitte?.length) { const k = game.calibration.abschnitte.filter((s) => video.currentTime >= s.ab).length; if (k !== lastSet) { lastSet = k; drawOverlay(); } }
     if (ctx.sceneEnd !== null && video.currentTime >= ctx.sceneEnd) {
       const q = ctx.queue;
       if (q && q.i + 1 < q.clips.length) { q.i++; ctx.seek(q.clips[q.i].from); ctx.sceneEnd = q.clips[q.i].to; q.onClip(q.i); video.play(); }
@@ -158,7 +161,7 @@ export async function renderGame(root, id) {
   });
   video.addEventListener('play', () => { clear(playBtn).append(icon('pause')); playBtn.setAttribute('aria-label', 'Pause'); });
   video.addEventListener('pause', () => { clear(playBtn).append(icon('play')); playBtn.setAttribute('aria-label', 'Abspielen'); ctx.emitFrame(); });
-  video.addEventListener('seeked', () => { updateTime(); if (video.paused) ctx.emitFrame(); });
+  video.addEventListener('seeked', () => { updateTime(); if (game.calibration?.abschnitte?.length) drawOverlay(); if (video.paused) ctx.emitFrame(); });
   const step = (s) => () => { video.pause(); ctx.seek(video.currentTime + s); };
   const transport = h('div', { class: 'transport' },
     playBtn,
@@ -192,7 +195,8 @@ export async function renderGame(root, id) {
     g.clearRect(0, 0, W, H);
     if (!video.videoWidth) return;
     const r = contentRect(video);
-    const fields = game.calibration?.fields || {};
+    // Felder des Abschnitts an dieser Videostelle (Kamera bewegt: ab dort eigene Felder)
+    const fields = fieldsAt(game.calibration, video.currentTime) || {};
     const box = (f, color, label, dashed) => {
       const x = r.x + f.x * r.w, y = r.y + f.y * r.h, w = f.w * r.w, hh = f.h * r.h;
       g.strokeStyle = color; g.lineWidth = 2; g.setLineDash(dashed ? [6, 4] : []);

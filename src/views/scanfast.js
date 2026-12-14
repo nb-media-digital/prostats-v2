@@ -7,6 +7,7 @@ import { scoreOpts } from '../core/gameopts.js';
 import { loadPaddle, paddleRead } from '../core/paddle.js';
 import { stabSetup, seekTo } from './frame.js';
 import { shiftedField } from '../core/fieldread.js';
+import { fieldSets, setIndexAt } from '../core/tafel.js';
 import { fmtTime } from '../ui/dom.js';
 
 const sum = (iv) => iv.reduce((s, [a, b]) => s + Math.max(0, b - a), 0);
@@ -20,27 +21,16 @@ export async function fastScan(o) {
   const v = probe.video, s = v.samples, file = ctx.file;
   const game = ctx.game;
   const opts = scoreOpts(game);
-  const fields = calibration.fields;
-  const stats = { weg: 'webcodecs', hw: probe.hw, video: probe.info, zerlegen_ms: probe.parseMs };
+  // Feld-Abschnitte: hat sich die Kamera bewegt, gelten ab dort eigene Felder (Einrichtung „Tafel dort neu markieren“)
+  const sets = fieldSets(calibration);
+  const fieldsAt = (tt) => sets[setIndexAt(sets, tt)].fields;
+  const stats = { weg: 'webcodecs', hw: probe.hw, video: probe.info, zerlegen_ms: probe.parseMs, abschnitte: sets.length };
   timer.start('laden');
-
-  // Kamera-Ausgleich: Referenz aus dem Bild an der Einrichtungsstelle (wie im alten Scan)
-  let stab = null;
-  if (o.useStab) {
-    try {
-      const refT = Number.isFinite(calibration.refT) ? calibration.refT : ctx.video.currentTime;
-      if (Math.abs(ctx.video.currentTime - refT) > 0.3) await seekTo(ctx.video, refT);
-      stab = stabSetup(ctx.video, fields);
-    } catch { stab = null; }
-  }
-  const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+  let sink = null, readErrors = 0, readCount = 0;
+  const { pool, stab } = await startPool(ctx, probe, sets, o.useStab, (m) => { readCount++; if (!m.row) { readErrors++; return; } sink?.set(usOf(m.t), [Math.round(m.t * 1000) / 1000, ...m.row]); });
+  const nW = pool.n;
   const segments = Math.max(1, Math.min(3, Math.floor((navigator.hardwareConcurrency || 4) / 4)));
   stats.worker = nW; stats.decoder = segments; stats.kamera_ausgleich = !!stab;
-  let sink = null, readErrors = 0, readCount = 0;
-  const pool = createPool({ n: nW, fields, stab, rot: probe.video.rotation || 0, onRow: (m) => { readCount++; if (!m.row) { readErrors++; return; } sink?.set(usOf(m.t), [Math.round(m.t * 1000) / 1000, ...m.row]); } });
-  try {
-    await pool.ready;
-  } catch (e) { pool.terminate(); throw new Error(`Web Worker starten nicht (${e.message})`); }
   const busy = () => pool.inflight >= nW * 3;
   const t0 = performance.now();
   const elapsed = () => (performance.now() - t0) / 1000;
@@ -156,7 +146,7 @@ export async function fastScan(o) {
                 for (const tg of byUs.get(f.timestamp) || []) {
                   const P = samples[tg.i][5];
                   const d = P?.d ? P.d.split(',').map((x) => Number(x) / 1000) : null;
-                  const field = shiftedField(fields[tg.side], d ? { dx: d[0], dy: d[1] } : null);
+                  const field = shiftedField(fieldsAt(tg.t)[tg.side], d ? { dx: d[0], dy: d[1] } : null);
                   crops.push({ tg, img: grabFrameField(f, field, probe.video.rotation || 0) });
                 }
               } finally { f.close(); }
@@ -194,4 +184,50 @@ export async function fastScan(o) {
     pool.terminate();
     throw e;
   }
+}
+
+/**
+ * Worker-Pool mit allen Feld-Abschnitten starten. Kamera-Ausgleich je Abschnitt: Referenzbild an der Stelle, an der
+ * die Felder dieses Abschnitts eingerichtet wurden (refT). Rückgabe { pool, stab: true, wenn mind. ein Ausgleich läuft }.
+ */
+export async function startPool(ctx, probe, sets, useStab, onRow) {
+  const list = [];
+  let any = false;
+  for (const s of sets) {
+    let stab = null;
+    if (useStab && Object.keys(s.fields || {}).length) {
+      try {
+        const refT = Number.isFinite(s.refT) ? s.refT : s.ab > 0 ? s.ab + 2 : ctx.video.currentTime;
+        if (Math.abs(ctx.video.currentTime - refT) > 0.3) await seekTo(ctx.video, refT);
+        stab = stabSetup(ctx.video, s.fields);
+      } catch { stab = null; }
+    }
+    if (stab) any = true;
+    list.push({ ab: s.ab, fields: s.fields, stab });
+  }
+  const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+  const pool = createPool({ n: nW, sets: list, rot: probe.video.rotation || 0, onRow });
+  try { await pool.ready; } catch (e) { pool.terminate(); throw new Error(`Web Worker starten nicht (${e.message})`); }
+  return { pool, stab: any };
+}
+
+/**
+ * 60-Sekunden-Probe über den schnellen Weg: liest im Bereich [from, to] jedes Bild im Abstand `step`.
+ * Rückgabe { samples, shifts, ms }.
+ */
+export async function fastProbe({ ctx, probe, calibration, from, to, step = 0.5, useStab = true, shouldStop = () => false }) {
+  const t0 = performance.now();
+  const sets = fieldSets(calibration);
+  const rows = new Map(), shifts = [];
+  const { pool } = await startPool(ctx, probe, sets, useStab, (m) => { if (m.row) rows.set(usOf(m.t), [Math.round(m.t * 1000) / 1000, ...m.row]); if (m.shift) shifts.push(m.shift); });
+  try {
+    const plan = finePlan(probe.video.samples, [[from, to]], { step, have: [] });
+    await decodeFeed({
+      file: ctx.file, video: probe.video, config: probe.config, feed: plan.feed, segments: 1, shouldStop,
+      busy: () => pool.inflight >= pool.n * 3,
+      onFrame: (f) => { if (plan.want.has(f.timestamp)) pool.dispatch(f, f.timestamp / 1e6); else f.close(); },
+    });
+    await pool.drain();
+  } finally { pool.terminate(); }
+  return { samples: thin([...rows.values()], step), shifts, ms: performance.now() - t0 };
 }
