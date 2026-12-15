@@ -55,7 +55,9 @@ function table(fps, seconds, gop, bframes = false) {
   const g3 = finePlan(table(30, 60, 30), [[10, 12]], { step: 0.5, have: [10, 11, 12] });
   ok(g3.n === 2 && g3.want.has(usOf(10.5)) && g3.want.has(usOf(11.5)), '2 Ablesungen pro Sekunde: die halben Sekunden werden ergänzt');
   const fp = framesPlan(s, [21.01, 33.5]);
-  ok(fp.n === 2 && fp.want.has(usOf(s.time[630])) && fp.feed.length === 120, 'Einzelne Bilder (PaddleOCR): nur ihre Gruppen');
+  // Gruppen 600–659 und 960–1019: dekodiert wird je Gruppe nur bis zum gebrauchten Bild
+  const i33 = [...s.time].reduce((b, t, i) => (Math.abs(t - 33.5) < Math.abs(s.time[b] - 33.5) ? i : b), 0);
+  ok(fp.n === 2 && fp.want.has(usOf(s.time[630])) && fp.feed.length === (630 - 600 + 1) + (i33 - 960 + 1) && fp.feed[0] === 600, 'Einzelne Bilder (PaddleOCR): nur ihre Gruppen, je bis zum gebrauchten Bild');
 }
 // --- Zusammenführen für den Verlauf --------------------------------------------------------------
 {
