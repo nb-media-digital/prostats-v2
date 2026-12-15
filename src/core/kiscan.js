@@ -93,7 +93,7 @@ export function anfrage(bilder, opts = {}) {
   return {
     model: opts.modell || STANDARD_MODELL,
     max_tokens: 40 + bilder.length * 24,
-    temperature: 0,
+    // kein `temperature`: neuere Modelle (Haiku 5.5) lehnen den Parameter ab (Fehler 400)
     system: systemText(opts),
     messages: [{ role: 'user', content: nachricht(bilder) }],
   };
