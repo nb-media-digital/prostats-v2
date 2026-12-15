@@ -57,7 +57,8 @@ async function alsJpeg(img) {
 const warte = (ms, stop) => new Promise((res) => { const t0 = Date.now(); const iv = setInterval(() => { if (stop?.() || Date.now() - t0 >= ms) { clearInterval(iv); res(); } }, 200); });
 
 /** Eine Anfrage an die KI. Wiederholt bei „zu viele Anfragen“ / Überlastung. Rückgabe { text, tokIn, tokOut }. */
-async function frageKI(key, body, { stop = () => false, onWait = () => {} } = {}) {
+async function frageKI(key, body0, { stop = () => false, onWait = () => {} } = {}) {
+  let body = body0;
   for (let versuch = 1; ; versuch++) {
     let res;
     try {
@@ -72,10 +73,16 @@ async function frageKI(key, body, { stop = () => false, onWait = () => {} } = {}
     }
     if (res.ok) {
       const j = await res.json();
-      return { text: (j.content || []).map((c) => c.text || '').join('\n'), tokIn: j.usage?.input_tokens || 0, tokOut: j.usage?.output_tokens || 0 };
+      const text = (j.content || []).filter((c) => c.type === 'text').map((c) => c.text || '').join('\n');
+      return { text: text || `[keine Textantwort – stop_reason: ${j.stop_reason}, Blöcke: ${(j.content || []).map((c) => c.type).join(', ') || 'keine'}]`, tokIn: j.usage?.input_tokens || 0, tokOut: j.usage?.output_tokens || 0 };
     }
     let msg = '';
     try { const j = await res.json(); msg = j.error?.message || ''; } catch { /* egal */ }
+    // Falls ein Modell „thinking: disabled“ nicht annimmt: einmal ohne diese Angabe und mit mehr Platz neu fragen
+    if (res.status === 400 && /thinking/i.test(msg) && body.thinking) {
+      body = { ...body, max_tokens: body.max_tokens + 3000 }; delete body.thinking;
+      onWait('Modell will nachdenken – frage ohne Abschalten neu'); continue;
+    }
     if (res.status === 401) throw new Error('Der KI-Schlüssel stimmt nicht (abgelehnt). Bitte neu eintragen.');
     if (res.status === 403) throw new Error(`Kein Zugriff mit diesem Schlüssel${msg ? `: ${msg}` : ''}.`);
     if (res.status === 400 && /credit|balance|billing/i.test(msg)) throw new Error('Kein Guthaben mehr auf dem KI-Konto (console.anthropic.com → Billing).');
@@ -200,7 +207,8 @@ export function kiScanCard(ctx, { range, onDone = () => {} } = {}) {
   async function lesen(bilder, stueck, onWait) {
     const gruppen = [];
     for (let i = 0; i < bilder.length; i += BILDER_JE_ANFRAGE) gruppen.push(bilder.slice(i, i + BILDER_JE_ANFRAGE));
-    let tokIn = 0, tokOut = 0, fehler = 0;
+    let tokIn = 0, tokOut = 0, fehler = 0, gelesen = 0;
+    const roh = [];
     const ohneBild = bilder.filter((b) => !b.img).length;
     const key = kiSchluessel();
     const res = await parallel(gruppen, GLEICHZEITIG, async (g) => {
@@ -211,11 +219,12 @@ export function kiScanCard(ctx, { range, onDone = () => {} } = {}) {
       const r = await frageKI(key, body, { stop: () => stopFlag, onWait });
       tokIn += r.tokIn; tokOut += r.tokOut;
       const gel = leseAntwort(r.text, ok.length);
-      fehler += gel.filter((x) => !x).length;
+      fehler += gel.filter((x) => !x).length; gelesen += gel.filter(Boolean).length;
+      if (roh.length < 3) roh.push(r.text.slice(0, 800));
       const map = new Map(ok.map((b, i) => [b, gel[i]]));
       return g.map((b) => zeileAus(b.t, map.get(b) || null));
     });
-    return { zeilen: res.flat(), tokIn, tokOut, anfragen: gruppen.length, fehler, ohneBild };
+    return { zeilen: res.flat(), tokIn, tokOut, anfragen: gruppen.length, fehler, gelesen, ohneBild, roh };
   }
 
   // ---------- Test an 20 Stellen ----------
@@ -232,14 +241,14 @@ export function kiScanCard(ctx, { range, onDone = () => {} } = {}) {
       const ts = Array.from({ length: 20 }, (_, i) => Math.round((from + ((i + 0.5) * (to - from)) / 20) * 100) / 100);
       const sets = fieldSets(game.calibration), grp = new Map();
       for (const t of ts) { const si = setIndexAt(sets, t); if (!grp.has(si)) grp.set(si, []); grp.get(si).push(t); }
-      const bilder = [], zeilen = [];
-      let tokIn = 0, tokOut = 0;
+      const bilder = [], zeilen = [], roh = [];
+      let tokIn = 0, tokOut = 0, gelesen = 0;
       for (const [si, times] of grp) {
         const st = { times, box: tafelBox(game.calibration, sets[si].i), fields: sets[si].fields };
         const b = await holen(st, (p) => { bar.style.width = `${5 + p * 45}%`; });
         status.textContent = 'Frage die KI …'; bar.style.width = '60%';
         const r = await lesen(b, st, (m) => { status.textContent = m; });
-        bilder.push(...b); zeilen.push(...r.zeilen); tokIn += r.tokIn; tokOut += r.tokOut;
+        bilder.push(...b); zeilen.push(...r.zeilen); tokIn += r.tokIn; tokOut += r.tokOut; gelesen += r.gelesen; roh.push(...r.roh);
       }
       const usd = kostenAus(tokIn, tokOut, modell);
       bar.style.width = '100%';
@@ -253,6 +262,10 @@ export function kiScanCard(ctx, { range, onDone = () => {} } = {}) {
         grid.append(h('button', { class: 'ki-cell', title: 'Im Video hinspringen', onClick: () => { ctx.video.pause(); ctx.seek(b.t); } },
           url ? h('img', { src: url, alt: `Tafel bei ${fmtTime(b.t)}` }) : h('div', { class: 'muted small' }, 'kein Bild'),
           h('div', { class: 'num small' }, h('span', { class: 'dim' }, fmtTime(b.t), ' '), txt.replace(/-/g, '–'))));
+      }
+      if (!gelesen && roh.length) {
+        status.textContent = `Die KI hat geantwortet, aber die App versteht die Antwort nicht (${geld(usd)}). Bitte einen Screenshot davon an Claude schicken.`;
+        testHost.append(h('div', { class: 'small' }, 'So hat die KI geantwortet:'), h('pre', { class: 'small', style: { whiteSpace: 'pre-wrap', maxHeight: '220px', overflow: 'auto', background: 'var(--panel2)', padding: '8px', borderRadius: '8px' } }, roh[0]));
       }
       testHost.append(h('div', { class: 'small muted' }, 'Gelesen als Heim:Gast · Uhr · Viertel · Teamfouls Heim/Gast („–“ = nicht erkannt). Klick springt ins Video.'), grid);
     } catch (e) {
@@ -297,6 +310,9 @@ export function kiScanCard(ctx, { range, onDone = () => {} } = {}) {
         const r = await lesen(bilder, st, (m) => zeig(m));
         samples.push(...r.zeilen);
         ki.tokIn += r.tokIn; ki.tokOut += r.tokOut; ki.anfragen += r.anfragen; ki.fehler += r.fehler; ki.ohneBild = (ki.ohneBild || 0) + r.ohneBild;
+        ki.gelesen = (ki.gelesen || 0) + r.gelesen;
+        if (!ki.beispiele || ki.beispiele.length < 3) ki.beispiele = [...(ki.beispiele || []), ...r.roh].slice(0, 3);
+        if (k === 0 && !r.gelesen && r.roh.length) throw new Error('Die KI antwortet, aber die App versteht die Antworten nicht – Scan gestoppt, damit keine Kosten entstehen. Bitte „An 20 Stellen testen“ und einen Screenshot an Claude schicken.');
         ki.usd = kostenAus(ki.tokIn, ki.tokOut, modell);
         stuecke.done = st.bis;
         zeig('KI liest');
@@ -312,7 +328,8 @@ export function kiScanCard(ctx, { range, onDone = () => {} } = {}) {
     if (fehler && fehler.message !== 'angehalten') { status.textContent = `Angehalten: ${fehler.message} – „Fortsetzen“ macht an dieser Stelle weiter.`; toast(fehler.message, 'err'); }
     else if (finished) {
       bar.style.width = '100%';
-      const leer = ki.ohneBild ? ` Achtung: ${ki.ohneBild} Stellen ohne Bild aus dem Video.` : '';
+      const quote = ki.gelesen !== undefined && samples.length ? ki.gelesen / samples.length : 1;
+      const leer = (ki.ohneBild ? ` Achtung: ${ki.ohneBild} Stellen ohne Bild aus dem Video.` : '') + (quote < 0.7 ? ` Achtung: nur ${Math.round(quote * 100)} % der KI-Antworten verstanden – bitte Lern-Protokoll an Claude.` : '');
       status.textContent = `Fertig: ${samples.length.toLocaleString('de-DE')} Ablesungen in ${fmtTime(ki.ms / 1000)} für ${geld(ki.usd)}.${leer}`;
       toast(`KI-Scan fertig (${geld(ki.usd)}).`, 'ok');
     }

@@ -55,7 +55,7 @@ export async function baueProtokoll(ctx, { max = 60, onProgress = () => {} } = {
     scan: {
       weg: s.weg === 'ki' ? 'KI' : 'lokal', von_s: s.from, bis_s: s.to, fertig: !!s.finished, ablesungen: s.samples.length,
       ablesungen_pro_s: s.step ? Math.round(10 / s.step) / 10 : null,
-      ki: s.ki ? { modell: s.ki.modell, kosten_usd: Math.round(s.ki.usd * 10000) / 10000, anfragen: s.ki.anfragen, token_ein: s.ki.tokIn, token_aus: s.ki.tokOut, fehlende_zeilen: s.ki.fehler, dauer_s: Math.round((s.ki.ms || 0) / 1000) } : null,
+      ki: s.ki ? { antworten_beispiele: s.ki.beispiele || null, verstanden: s.ki.gelesen ?? null, modell: s.ki.modell, kosten_usd: Math.round(s.ki.usd * 10000) / 10000, anfragen: s.ki.anfragen, token_ein: s.ki.tokIn, token_aus: s.ki.tokOut, fehlende_zeilen: s.ki.fehler, dauer_s: Math.round((s.ki.ms || 0) / 1000) } : null,
       video: { name: game.video_name || null, breite: ctx.video?.videoWidth || null, hoehe: ctx.video?.videoHeight || null },
     },
     tafel: fieldSets(game.calibration).map((x) => ({ ab_s: x.ab, ausschnitt: tafelBox(game.calibration, x.i), felder: Object.fromEntries(Object.entries(x.fields || {}).map(([k, f]) => [k, { x: f.x, y: f.y, w: f.w, h: f.h, stellen: f.geo?.cells?.length ?? null }])) })),
