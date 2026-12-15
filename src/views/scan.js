@@ -173,13 +173,13 @@ export function scanPanel(ctx) {
   function check() {
     const f = game.calibration?.fields || {};
     if (!ctx.url) { toast('Bitte zuerst das Video auswählen.', 'err'); return false; }
-    if (!f.home || !f.away) { toast('Bitte zuerst unter „Anzeigetafel“ die Boxen für Heim und Gast setzen.', 'err'); return false; }
+    if (!f.home || !f.away) { toast('Bitte zuerst unter „Anzeigetafel“ die Tafel einrichten.', 'err'); return false; }
     return true;
   }
   /** Neuer Scan erst, wenn Heim, Gast und Uhr an mindestens einer Stelle bestätigt sind (je Abschnitt). */
   function gateOk({ quiet = false } = {}) {
     const st = confirmState(game.calibration);
-    if (!st.ok && !quiet) toast('Erst unter „Anzeigetafel“ Heim, Gast und Uhr an einer Stelle bestätigen.', 'err');
+    if (!st.ok && !quiet) toast('Erst unter „Anzeigetafel“ die Tafel einrichten und „Stimmt – übernehmen“ klicken (Heim, Gast, Uhr).', 'err');
     return st.ok;
   }
   function renderGate() {
@@ -188,7 +188,7 @@ export function scanPanel(ctx) {
     const sets = fieldSets(game.calibration);
     if (st.ok) return;
     gateEl.append(h('div', { class: 'card warn-box stack' },
-      h('div', { class: 'small' }, h('b', {}, 'Scan noch gesperrt: '), `Unter „Anzeigetafel“ ${st.fehlt.map((x) => (sets.length > 1 ? `ab ${fmtTime(x.ab)}: ${x.text}` : x.text)).join(' · ')} an mindestens einer Stelle bestätigen. So scannt die App keine Stunde mit falsch gesetzten Boxen.`),
+      h('div', { class: 'small' }, h('b', {}, 'Scan noch gesperrt: '), `Unter „Anzeigetafel“ fehlt noch ${st.fehlt.map((x) => (sets.length > 1 ? `ab ${fmtTime(x.ab)}: ${x.text}` : x.text)).join(' · ')}. Dort die Tafel einrichten oder ansehen und „Stimmt – übernehmen“ klicken – so scannt die App keine Stunde mit falschen Feldern.`),
       h('div', { class: 'row' }, h('button', { class: 'btn sm primary', onClick: () => ctx.showTab('calib') }, 'Zur Anzeigetafel'))));
   }
 
@@ -619,7 +619,7 @@ export function scanPanel(ctx) {
     } else {
       stats.append(h('p', { class: 'hint small', style: { gridColumn: '1 / -1' } }, 'Tipp: Play-by-Play hochladen (Tab „Spielbericht“) – dann misst die App hier die echte Genauigkeit des Scans.'));
     }
-    if (readable < 0.6) stats.append(h('p', { class: 'hint', style: { gridColumn: '1 / -1', color: 'var(--warn)' } }, 'Viele Ablesungen sind unlesbar. Mach unter „Anzeigetafel“ den 20-Stellen-Check und bring der Erkennung falsch gelesene Stellen bei.'));
+    if (readable < 0.6) stats.append(h('p', { class: 'hint', style: { gridColumn: '1 / -1', color: 'var(--warn)' } }, 'Viele Ablesungen sind unlesbar. Öffne unter „Anzeigetafel“ „Ansehen / korrigieren“: Sitzen die Rahmen? Liest ein Feld falsch, dort „Liest falsch? – Merken“.'));
     renderGaps();
     drawChart(ch);
   }

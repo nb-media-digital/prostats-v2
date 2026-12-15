@@ -199,13 +199,15 @@ export async function renderGame(root, id) {
     const fields = fieldsAt(game.calibration, video.currentTime) || {};
     const box = (f, color, label, dashed) => {
       const x = r.x + f.x * r.w, y = r.y + f.y * r.h, w = f.w * r.w, hh = f.h * r.h;
-      g.strokeStyle = color; g.lineWidth = 2; g.setLineDash(dashed ? [6, 4] : []);
-      g.strokeRect(x, y, w, hh);
+      // feine Rahmen: die Tafel ist im Bild oft klein, dicke Striche und Schilder würden die Ziffern verdecken
+      g.strokeStyle = color; g.lineWidth = dashed ? 1.5 : 1; g.setLineDash(dashed ? [6, 4] : []);
+      g.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(w), Math.round(hh));
       g.setLineDash([]);
-      g.font = '600 12px Inter, sans-serif';
-      const tw = g.measureText(label).width + 10;
-      g.fillStyle = color; g.fillRect(x, Math.max(0, y - 18), tw, 18);
-      g.fillStyle = '#0B0C0E'; g.fillText(label, x + 5, Math.max(13, y - 5));
+      if (!dashed && w * zoom.z < 70) return;                  // kleines Feld: nur der Rahmen (Namen stehen im Tafel-Menü)
+      g.font = '600 11px Inter, sans-serif';
+      const tw = g.measureText(label).width + 8;
+      g.fillStyle = color; g.fillRect(x, Math.max(0, y - 15), tw, 14);
+      g.fillStyle = '#0B0C0E'; g.fillText(label, x + 4, Math.max(11, y - 4));
     };
     for (const [k, def] of Object.entries(FIELD_DEFS)) if (fields[k]) box(fields[k], def.color, def.label, false);
     if (ctx.draw?.temp) box(ctx.draw.temp, '#FFFFFF', 'neu', true);

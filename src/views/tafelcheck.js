@@ -1,10 +1,10 @@
-// Prüfung der Tafel-Einrichtung vor dem Scan (Reiter „Anzeigetafel“):
-// 1. Spielbeginn finden (Uhr läuft von 10:00 herunter, Stand 0:0) → „Von“ darauf setzen, Aufwärmen überspringen
-// 2. Heim, Gast und Uhr an 3 Stellen (Anfang, Mitte, Ende) zeigen – bestätigen oder echten Wert eintippen
-// 3. Lage der Tafel im ganzen Video prüfen (alle 2 Minuten): Kamera bewegt? → Stelle melden, dort neu markieren
-// Liest mit einem eigenen, unsichtbaren Video-Element (geht für beide Scan-Wege, wie der 20-Stellen-Check).
+// Prüfung der Tafel-Einrichtung vor dem Scan (Reiter „Anzeigetafel“, läuft nach „Stimmt – übernehmen“ von selbst):
+// 1. Spielbeginn finden (Uhr läuft von 10:00 herunter, Stand 0:0) → „Scan ab“ darauf setzen, Aufwärmen überspringen
+// 2. Lage der Tafel im ganzen Video prüfen (alle 2 Minuten): Kamera bewegt? → Stelle melden, dort neu einrichten
+// Bestätigt werden die Felder in der Zoom-Ansicht des Tafel-Menüs („Stimmt – übernehmen“).
+// Liest mit einem eigenen, unsichtbaren Video-Element (geht für beide Scan-Wege).
 import { h, clear, toast, fmtTime, parseTime } from '../ui/dom.js';
-import { FIELD_DEFS, grab, readImage, createReader, seekTo, stabSetup, measureAt, findBoardWide, shownValue, optsFor } from './frame.js';
+import { createReader, seekTo, stabSetup, measureAt, findBoardWide, optsFor } from './frame.js';
 import { prepare, teachSlots } from '../core/net.js';
 import { recognize, addSamples } from '../core/digits.js';
 import {
@@ -12,8 +12,6 @@ import {
   judgePosition, findMoves, moveText, mmss,
 } from '../core/tafel.js';
 
-const STELLEN = ['Anfang', 'Mitte', 'Ende'];
-const KEYS = ['home', 'away', 'clock'];
 
 /** Bereich, in dem gescannt wird: Von (Spielbeginn oder Eingabe) bis Ende. */
 export function scanRange(game, duration) {
@@ -159,24 +157,13 @@ export function teachField(f, key, img, text) {
   return true;
 }
 
-/** Anzeige-Text eines Felds in der Form, die man eintippen würde (Uhr ohne Doppelpunkt: 915 = 9:15). */
-const typed = (key, res) => {
-  if (!res) return '';
-  if (FIELD_DEFS[key].clock) {
-    const m = res.raw?.match(/^x?(\d{1,2})(\d)x+$/);
-    if (m) return `${m[1]}.${m[2]}`;
-    return (res.text || '').replace(/\D/g, '');
-  }
-  return res.ok ? res.text : '';
-};
-
 /**
  * Prüf-Karte. ctx wie in calibrate.js; hooks: { onSection(si) – Abschnitt zum Bearbeiten wählen, onChange() }.
  */
 export function checkCard(ctx, hooks = {}) {
   const { game } = ctx;
   const calib = () => game.calibration || { fields: {} };
-  let busy = false, stop = false, spots = null, pos = calib().positionen || null, msg = '', rereadSpots = false;
+  let busy = false, stop = false, pos = calib().positionen || null, msg = '';
   const el = h('div', { class: 'card stack tafelcheck' });
 
   const save = (c) => { ctx.save({ calibration: c }); ctx.redraw(); ctx.refreshTabs(); hooks.onChange?.(); };
@@ -188,8 +175,6 @@ export function checkCard(ctx, hooks = {}) {
     const v2 = await openVideo(ctx.url);
     try { return await fn(v2); } catch (err) { toast(`Prüfung abgebrochen: ${err.message}`, 'err'); } finally {
       v2.removeAttribute('src'); v2.load(); busy = false; msg = ''; render();
-      // während der Prüfung kam ein neuer Abschnitt dazu: die 3 Stellen danach neu lesen
-      if (rereadSpots && !stop) { rereadSpots = false; setTimeout(() => withVideo(readSpots), 0); }
     }
   }
   const progress = (txt) => { msg = txt; renderMsg(); };
@@ -212,51 +197,7 @@ export function checkCard(ctx, hooks = {}) {
     return g;
   }
 
-  // ---------- 2. Drei Stellen ----------
-  async function readSpots(v2) {
-    const { von, bis } = scanRange(game, ctx.video.duration || v2.duration);
-    const pad = Math.min(30, (bis - von) / 10);
-    const times = [von + pad, (von + bis) / 2, bis - pad];
-    progress('Lese die Tafel an 3 Stellen …');
-    const rows = await readTimes(v2, calib(), times, { crops: true });
-    spots = rows.map((r, i) => ({ name: STELLEN[i], t: r.t, si: r.si, crops: r.crops, res: r.res }));
-  }
-
-  function confirmSpot(sp, inputs) {
-    const c = structuredClone(calib());
-    const sets = fieldSets(c), set = sets[sp.si];
-    const box = set.i < 0 ? c : c.abschnitte[set.i];
-    let n = 0, taught = 0;
-    for (const k of KEYS) {
-      const f = box.fields?.[k];
-      if (!f || !sp.crops?.[k]) continue;
-      const want = inputs[k].value.trim();
-      if (!want) continue;
-      const read = typed(k, sp.res?.[k]);
-      if (want.replace(/\D/g, '') !== read.replace(/\D/g, '')) {
-        if (!teachField(f, k, sp.crops[k], want)) { toast(`${FIELD_DEFS[k].label}: ${want} passt nicht in die Box (zu viele Stellen?).`, 'err'); continue; }
-        taught++;
-      }
-      box.bestaetigt = withConfirm(box.bestaetigt, k, f, sp.t, want);
-      n++;
-    }
-    save(c);
-    if (n) {
-      // neu lesen, damit man sieht, ob das Beigebrachte greift
-      for (const k of KEYS) { const f = box.fields?.[k]; if (f && sp.crops?.[k]) sp.res[k] = readImage(sp.crops[k], k, f); }
-      toast(`${n} ${n === 1 ? 'Feld' : 'Felder'} bestätigt${taught ? `, ${taught} davon neu beigebracht` : ''}.`, 'ok');
-      // Spielbeginn noch nicht gefunden? Mit den beigebrachten Ziffern liest die App die Uhr jetzt besser: noch einmal suchen
-      const sb = calib().spielbeginn;
-      if (taught && sb?.gesucht && sb.t == null && !sb.manuell && !busy) {
-        render();
-        withVideo(findStart);
-        return;
-      }
-    }
-    render();
-  }
-
-  // ---------- 3. Lage der Tafel ----------
+  // ---------- 2. Lage der Tafel ----------
   async function checkPos(v2) {
     const { von, bis } = scanRange(game, ctx.video.duration || v2.duration);
     const r = await checkPositions(v2, ctx.video, calib(), von, bis, { onProgress: progress, shouldStop: () => stop });
@@ -280,18 +221,14 @@ export function checkCard(ctx, hooks = {}) {
     save(c);
     video().pause(); ctx.seek(mv.t + 3);
     hooks.onSection?.(si);
-    // die 3 Stellen neu lesen: hinter der Kamerabewegung gelten jetzt die neuen Felder
-    if (spots) { if (busy) rereadSpots = true; else withVideo(readSpots); }
-    toast(mv.vorschlag ? `Ab ${fmtTime(mv.t)} gelten verschobene Felder (Tafel automatisch wiedergefunden). Bitte unten an einer Stelle bestätigen.` : `Ab ${fmtTime(mv.t)}: Tafel jetzt neu markieren („Ganze Tafel markieren“ oder Boxen ziehen).`, 'ok');
+    toast(mv.vorschlag ? `Ab ${fmtTime(mv.t)} gilt die verschobene Tafel (automatisch wiedergefunden). Bitte oben „Ansehen / korrigieren“ und übernehmen.` : `Ab ${fmtTime(mv.t)}: Tafel jetzt oben neu einrichten (automatisch oder von Hand).`, 'ok');
   }
   const video = () => ctx.video;
 
-  /** Alles nacheinander: Spielbeginn → 3 Stellen → Lage (nach „Ganze Tafel markieren“). */
+  /** Alles nacheinander: Spielbeginn → Lage der Tafel (nach „Stimmt – übernehmen“ im Tafel-Menü). */
   async function runAll({ start = true } = {}) {
     await withVideo(async (v2) => {
       if (start) await findStart(v2);
-      if (stop) return;
-      await readSpots(v2);
       if (stop) return;
       await checkPos(v2);
     });
@@ -300,33 +237,28 @@ export function checkCard(ctx, hooks = {}) {
   // ---------- Anzeige ----------
   const msgEl = h('div', { class: 'small muted' });
   function renderMsg() { msgEl.textContent = msg; }
-  const thumb = (img, height = 34) => {
-    if (!img) return h('span', { class: 'small dim' }, '–');
-    const cv = h('canvas', { width: img.width, height: img.height });
-    cv.getContext('2d').putImageData(img, 0, 0);
-    cv.style.height = `${height}px`; cv.style.width = 'auto';
-    return cv;
-  };
-
   function render() {
     clear(el);
     const c = calib();
     const st = confirmState(c);
-    el.append(h('h3', {}, 'Vor dem Scan prüfen'),
-      h('p', { class: 'hint', style: { margin: 0 } }, 'Damit kein Teil des Spiels still verloren geht: Spielbeginn finden, Heim, Gast und Uhr an 3 Stellen bestätigen, Lage der Tafel im ganzen Video prüfen. Der Scan startet erst, wenn Heim, Gast und Uhr an mindestens einer Stelle bestätigt sind.'),
-      h('div', { class: 'row' },
-        h('button', { class: 'btn primary', disabled: busy, onClick: () => runAll() }, busy ? 'Prüfe …' : 'Alles prüfen'),
-        busy ? h('button', { class: 'btn ghost', onClick: () => { stop = true; } }, 'Abbrechen') : null),
-      msgEl);
+    const hasFields = !!(c.fields?.home && c.fields?.away);
+    if (!hasFields) { el.style.display = 'none'; return; }
+    el.style.display = '';
+    el.append(h('div', { class: 'row', style: { justifyContent: 'space-between' } },
+      h('h3', {}, 'Vor dem Scan'),
+      h('span', { class: 'row' },
+        h('button', { class: 'btn sm', disabled: busy, onClick: () => runAll() }, busy ? 'Prüfe …' : 'Neu prüfen'),
+        busy ? h('button', { class: 'btn sm ghost', onClick: () => { stop = true; } }, 'Abbrechen') : null)),
+    msgEl);
     renderMsg();
 
     // 1. Spielbeginn
     const sb = c.spielbeginn;
-    const vonIn = h('input', { type: 'text', value: fmtTime(sb?.von ?? 0), style: { width: '80px' }, 'aria-label': 'Von (Scan-Beginn)' });
+    const vonIn = h('input', { type: 'text', value: fmtTime(sb?.von ?? 0), style: { width: '80px' }, 'aria-label': 'Scan ab (Videozeit)' });
     el.append(h('div', { class: 'check-step' },
-      h('div', { class: 'small' }, h('b', {}, '1. Spielbeginn  '),
-        sb?.t != null ? `bei ${fmtTime(sb.t)} (Uhr ${mmss(sb.len || 600)} läuft an, Stand 0:0)${sb.sicher === false ? ' – ungefähr' : ''}. Aufwärmen davor wird übersprungen.`
-          : sb?.gesucht ? (sb.manuell ? 'nicht gefunden – „Von“ selbst gesetzt.' : 'nicht gefunden. Nach dem Bestätigen der Felder (unten) sucht die App noch einmal – oder „Von“ selbst setzen.') : 'noch nicht gesucht.'),
+      h('div', { class: 'small' }, h('b', {}, 'Spielbeginn  '),
+        sb?.t != null ? `bei ${fmtTime(sb.t)} gefunden (Uhr läuft von ${mmss(sb.len || 600)} los, Stand 0:0)${sb.sicher === false ? ' – ungefähr' : ''}. Das Aufwärmen davor wird übersprungen.`
+          : sb?.gesucht ? (sb.manuell ? 'nicht gefunden – „Scan ab“ selbst gesetzt.' : 'nicht gefunden. Der Scan beginnt am Anfang des Videos – oder „Scan ab“ selbst setzen.') : 'noch nicht gesucht.'),
       h('div', { class: 'row' },
         h('span', { class: 'small muted' }, 'Scan ab'), vonIn,
         h('button', { class: 'btn sm', onClick: () => {
@@ -335,58 +267,27 @@ export function checkCard(ctx, hooks = {}) {
           const c2 = structuredClone(calib());
           c2.spielbeginn = { ...(c2.spielbeginn || {}), von: v, manuell: true };
           save(c2); toast(`Scan beginnt bei ${fmtTime(v)}.`, 'ok'); render();
-        } }, 'Übernehmen'),
-        sb?.t != null ? h('button', { class: 'btn sm ghost', onClick: () => { video().pause(); ctx.seek(sb.t); } }, 'Hin') : null,
-        h('button', { class: 'btn sm ghost', disabled: busy, onClick: () => withVideo(findStart) }, 'Neu suchen'))));
+        } }, 'Setzen'),
+        sb?.t != null ? h('button', { class: 'btn sm ghost', onClick: () => { video().pause(); ctx.seek(sb.t); } }, 'Hin') : null)));
 
-    // 2. Drei Stellen
-    const step2 = h('div', { class: 'check-step stack' },
-      h('div', { class: 'small' }, h('b', {}, '2. Felder bestätigen  '),
-        ...KEYS.map((k) => {
-          const ok = !st.fehlt.some((x) => x.keys.includes(k));
-          return h('span', { class: `chip ${ok ? 'ok' : 'warn'}`, style: { marginRight: '6px' } }, `${ok ? '✓' : '○'} ${FIELD_DEFS[k].label}`);
-        })),
-      h('p', { class: 'hint small', style: { margin: 0 } }, 'Stimmt der gelesene Wert, „Bestätigen“. Sonst den echten Wert eintragen (Uhr ohne Doppelpunkt, z. B. 915 für 9:15) – die App lernt ihn dazu.'));
-    if (!spots) step2.append(h('button', { class: 'btn sm', disabled: busy, onClick: () => withVideo(readSpots) }, '3 Stellen lesen'));
-    else {
-      const grid = h('div', { class: 'spot-grid' });
-      for (const sp of spots) {
-        const inputs = {};
-        const card = h('div', { class: 'spot card stack' },
-          h('div', { class: 'small' }, h('b', {}, sp.name), ` · ${fmtTime(sp.t)}`, h('button', { class: 'btn sm ghost', style: { marginLeft: '6px' }, onClick: () => { video().pause(); ctx.seek(sp.t); } }, 'Hin')));
-        for (const k of KEYS) {
-          if (!sp.crops?.[k]) { card.append(h('div', { class: 'small dim' }, `${FIELD_DEFS[k].label}: Box fehlt`)); continue; }
-          const res = sp.res?.[k];
-          inputs[k] = h('input', { type: 'text', inputmode: 'numeric', value: typed(k, res), style: { width: '70px' }, 'aria-label': `${FIELD_DEFS[k].label} bei ${sp.name}`, onKeydown: (e) => { if (e.key === 'Enter') confirmSpot(sp, inputs); } });
-          const unsure = !res?.ok && !(FIELD_DEFS[k].clock && res?.text);
-          card.append(h('label', { class: 'spot-field small' }, h('span', { class: 'muted' }, FIELD_DEFS[k].label), thumb(sp.crops[k]),
-            h('span', { class: `num ${unsure ? 'warn-text' : ''}` }, shownValue(k, res) ?? '?'), inputs[k]));
-        }
-        card.append(h('button', { class: 'btn sm primary', onClick: () => confirmSpot(sp, inputs) }, 'Bestätigen'));
-        grid.append(card);
-      }
-      step2.append(grid, h('button', { class: 'btn sm ghost', disabled: busy, onClick: () => withVideo(readSpots) }, 'Neu lesen'));
-    }
-    el.append(step2);
-
-    // 3. Lage der Tafel
-    const step3 = h('div', { class: 'check-step stack' }, h('div', { class: 'small' }, h('b', {}, '3. Lage der Tafel im ganzen Video  '),
-      pos ? (pos.moves?.filter((m) => !m.erledigt).length ? `${pos.moves.filter((m) => !m.erledigt).length} Stelle(n), an denen die Kamera sich bewegt hat:` : `Tafel überall gefunden (${pos.geprueft} Stellen, alle 2 Minuten).`) : 'noch nicht geprüft.'));
-    for (const mv of pos?.moves || []) {
-      if (mv.erledigt) continue;
+    // 2. Lage der Tafel
+    const offen = pos?.moves?.filter((m) => !m.erledigt) || [];
+    const step3 = h('div', { class: 'check-step stack' }, h('div', { class: 'small' }, h('b', {}, 'Kamera  '),
+      pos ? (offen.length ? `Die Kamera hat sich an ${offen.length} ${offen.length === 1 ? 'Stelle' : 'Stellen'} bewegt:` : `Die Tafel bleibt im ganzen Video an ihrem Platz (${pos.geprueft} Stellen geprüft).`) : 'noch nicht geprüft.'));
+    for (const mv of offen) {
       step3.append(h('div', { class: 'row warn-box' },
         h('span', { class: 'small' }, moveText({ bis: mv.t }), mv.vorschlag ? ' (neue Lage gefunden)' : ''),
         h('button', { class: 'btn sm', onClick: () => { video().pause(); ctx.seek(mv.t + 2); } }, 'Hin'),
-        h('button', { class: 'btn sm primary', onClick: () => newSection(mv) }, mv.vorschlag ? 'Neue Lage übernehmen' : 'Dort neu markieren')));
+        h('button', { class: 'btn sm primary', onClick: () => newSection(mv) }, mv.vorschlag ? 'Neue Lage übernehmen' : 'Dort neu einrichten')));
     }
-    step3.append(h('button', { class: 'btn sm ghost', disabled: busy, onClick: () => withVideo(checkPos) }, pos ? 'Noch mal prüfen' : 'Lage prüfen'));
     el.append(step3);
 
     // Ergebnis
     const sets = fieldSets(c);
     el.append(h('div', { class: `check-status ${st.ok ? 'ok' : 'warn'}` },
-      st.ok ? `✓ Bereit zum Scan${sets.length > 1 ? ` (${sets.length} Abschnitte mit eigenen Feldern)` : ''}.`
-        : `Noch offen: ${st.fehlt.map((f) => (sets.length > 1 ? `Abschnitt ab ${fmtTime(f.ab)}: ${f.text}` : f.text)).join(' · ')} bestätigen.`));
+      st.ok ? `✓ Bereit zum Scan${sets.length > 1 ? ` (${sets.length} Abschnitte mit eigener Tafel)` : ''}.`
+        : `Noch offen: ${st.fehlt.map((f) => (sets.length > 1 ? `Abschnitt ab ${fmtTime(f.ab)}: ` : '') + 'Tafel oben ansehen und „Stimmt – übernehmen“').join(' · ')}.`),
+    st.ok ? h('div', { class: 'row' }, h('button', { class: 'btn primary', onClick: () => ctx.showTab?.('scan') }, 'Weiter zum Scan')) : null);
   }
   render();
   return { el, render, runAll, destroy() { stop = true; } };

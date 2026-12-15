@@ -2,11 +2,11 @@
 // Ausschnitte, die der Scan liest – dazu 10 Flimmer-Serien und die Ablesung der App. Eine ZIP-Datei zum Messen an echten Daten.
 // Schneller Weg (WebCodecs + Lese-Worker) wenn möglich, sonst über Springen im Video.
 import { probeVideo, decodeFeed, videoInfo } from '../core/wcscan.js';
-import { finePlan, framesPlan } from '../core/scanplan.js';
+import { finePlan, burstPlan, MEHRBILD, framesPlan } from '../core/scanplan.js';
 import { fieldSets, setIndexAt } from '../core/tafel.js';
 import { createReader, seekTo } from './frame.js';
 import { openVideo } from './tafelcheck.js';
-import { startPool } from './scanfast.js';
+import { startPool, frameRouter } from './scanfast.js';
 import { zipParts } from '../core/zip.js';
 import { deviceInfo } from '../core/pruefung.js';
 import { APP_VERSION } from '../version.js';
@@ -99,14 +99,16 @@ export async function exportTestpaket({ ctx, game, from, to, useStab = true, pre
       else serieRows.push({ t: zeile[0], crops: m.crops, zeile });
     }, { crops: true });
     try {
-      const plan = finePlan(s, [[from, to]], { step: SCHRITT, have: [] });
+      // wie der Scan: je Rasterpunkt mehrere Bilder zusammengefasst (Flackern)
+      const plan = burstPlan(s, finePlan(s, [[from, to]], { step: SCHRITT, have: [] }), MEHRBILD);
       let n = 0;
+      const route = frameRouter(pool, plan);
       await decodeFeed({
         file: ctx.file, video: pr.video, config: pr.config, feed: plan.feed, segments: 1, shouldStop,
         busy: () => pool.inflight >= pool.n * 3,
-        onFrame: (f) => { if (plan.want.has(f.timestamp)) { pool.dispatch(f, f.timestamp / 1e6); n++; if (n % 20 === 0) onProgress(`Ausschnitte ${n} von ${plan.n}`, 0.9 * n / plan.n); } else f.close(); },
+        onFrame: (f) => { if (plan.want.has(f.timestamp) && ++n % 20 === 0) onProgress(`Ausschnitte ${n} von ${plan.n}`, 0.9 * n / plan.n); route(f); },
       });
-      await pool.drain();
+      await pool.flush();
       if (!shouldStop()) {
         mode = 'flimmer';
         const alle = []; for (let i = 0; i < s.count; i++) if (s.time[i] >= from && s.time[i] <= to) alle.push(s.time[i]);

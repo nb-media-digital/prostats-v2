@@ -1,7 +1,7 @@
 // Ablauf des schnellen Scans (WebCodecs): Grobdurchgang → Feindurchgang → PaddleOCR (nur wo nötig) → Verlauf.
 // Pausieren/Fortsetzen: Zwischenstand liegt im Spiel (scan.phase, scan.todo, scan.fein, scan.samples).
 import { createPool, decodeFeed, grabFrameField } from '../core/wcscan.js';
-import { coarsePlan, finePlan, framesPlan, changeWindows, mergeRows, thin, paddleTargets, tempo, restzeit, usOf, FEIN_RAND, FEIN_ALLE_LESEN } from '../core/scanplan.js';
+import { coarsePlan, finePlan, framesPlan, burstPlan, changeWindows, mergeRows, thin, paddleTargets, tempo, restzeit, usOf, FEIN_RAND, FEIN_ALLE_LESEN, MEHRBILD } from '../core/scanplan.js';
 import { scoreChanges, analyse } from '../core/timeline.js';
 import { scoreOpts } from '../core/gameopts.js';
 import { loadPaddle, paddleRead } from '../core/paddle.js';
@@ -11,6 +11,14 @@ import { fieldSets, setIndexAt } from '../core/tafel.js';
 import { fmtTime } from '../ui/dom.js';
 
 const sum = (iv) => iv.reduce((s, [a, b]) => s + Math.max(0, b - a), 0);
+
+/** Bild an den Pool geben: Mehrbild-Stellen (LED-Flackern) zusammen, sonst einzeln; nicht gebrauchte schließen. */
+export const frameRouter = (pool, bp) => (f) => {
+  const b = bp.burst?.get(f.timestamp);
+  if (b) pool.dispatch(f, b.key / 1e6, b);
+  else if (bp.want.has(f.timestamp)) pool.dispatch(f, f.timestamp / 1e6);
+  else f.close();
+};
 
 /**
  * opts: { ctx, probe, calibration, from, to, step, resume, prev, useStab, usePaddle, timer, report(text, frac), shouldStop, save(partial) }
@@ -46,8 +54,8 @@ export async function fastScan(o) {
     // ---------------------------------------------------------------- Grobdurchgang
     if (phase === 'grob') {
       timer.start('grob');
-      const plan = coarsePlan(s, { todo, keyInterval: v.keyInterval });
-      stats.grob_modus = plan.mode; stats.grob_bilder = plan.n;
+      const plan = burstPlan(s, coarsePlan(s, { todo, keyInterval: v.keyInterval }), MEHRBILD);
+      stats.grob_modus = plan.mode; stats.grob_bilder = plan.n; stats.mehrbild = MEHRBILD;
       const rows = new Map(); sink = rows;
       const span = sum(todo);
       let lastSave = performance.now();
@@ -61,9 +69,9 @@ export async function fastScan(o) {
             if (performance.now() - lastSave > 15000) { lastSave = performance.now(); o.save({ samples: thin([...samples, ...rows.values()], step), phase: 'grob', todo }); }
           }
         },
-        onFrame: (f) => { if (plan.want.has(f.timestamp)) pool.dispatch(f, f.timestamp / 1e6); else f.close(); },
+        onFrame: frameRouter(pool, plan),
       });
-      await pool.drain();
+      await pool.flush();
       stats.grob_dekodiert = res.fed;
       stats.grob_gelesen = rows.size;
       samples = thin([...samples, ...rows.values()], step);
@@ -83,7 +91,7 @@ export async function fastScan(o) {
         fein = { windows: cw.windows, todo: cw.windows, anlass: cw.anlass };
       }
       stats.fein_anlass = fein.anlass; stats.fein_fenster = fein.windows.length; stats.fein_sekunden = Math.round(sum(fein.windows));
-      const plan = finePlan(s, fein.todo, { step, have: samples.map((x) => x[0]) });
+      const plan = burstPlan(s, finePlan(s, fein.todo, { step, have: samples.map((x) => x[0]) }), MEHRBILD);
       stats.fein_alle = FEIN_ALLE_LESEN;
       stats.fein_bilder = plan.n;
       const rows = new Map(); sink = rows;
@@ -98,9 +106,9 @@ export async function fastScan(o) {
             report(`Feindurchgang ${Math.round(frac * 100)} % (${fein.todo.length} Stellen, ${Math.round(span)} s) · noch ca. ${fmtTime(restzeit(rows.size, plan.n, (performance.now() - tf) / 1000))}`, 0.7 + frac * 0.25);
           }
         },
-        onFrame: (f) => { if (plan.want.has(f.timestamp)) pool.dispatch(f, f.timestamp / 1e6); else f.close(); },
+        onFrame: frameRouter(pool, plan),
       });
-      await pool.drain();
+      await pool.flush();
       stats.fein_dekodiert = res.fed; stats.fein_gelesen = rows.size;
       const fine = [...rows.values()];
       // vollständig gelesene Fenster übernehmen, angefangene beim Fortsetzen neu
@@ -221,13 +229,13 @@ export async function fastProbe({ ctx, probe, calibration, from, to, step = 0.5,
   const rows = new Map(), shifts = [];
   const { pool } = await startPool(ctx, probe, sets, useStab, (m) => { if (m.row) rows.set(usOf(m.t), [Math.round(m.t * 1000) / 1000, ...m.row]); if (m.shift) shifts.push(m.shift); });
   try {
-    const plan = finePlan(probe.video.samples, [[from, to]], { step, have: [] });
+    const plan = burstPlan(probe.video.samples, finePlan(probe.video.samples, [[from, to]], { step, have: [] }), MEHRBILD);
     await decodeFeed({
       file: ctx.file, video: probe.video, config: probe.config, feed: plan.feed, segments: 1, shouldStop,
       busy: () => pool.inflight >= pool.n * 3,
-      onFrame: (f) => { if (plan.want.has(f.timestamp)) pool.dispatch(f, f.timestamp / 1e6); else f.close(); },
+      onFrame: frameRouter(pool, plan),
     });
-    await pool.drain();
+    await pool.flush();
   } finally { pool.terminate(); }
   return { samples: thin([...rows.values()], step), shifts, ms: performance.now() - t0 };
 }
