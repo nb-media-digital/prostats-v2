@@ -113,5 +113,29 @@ test('Ganzes Spiel: 15 % falsche und 10 % fehlende KI-Ablesungen – alle Körbe
   assert.ok(tr.home.anteil > 0.65 && tr.home.anteil < 0.85, `Heim ${tr.home.anteil}`);
 });
 
+
+test('Flackern: 30 % der Ziffern dunkel (KI lässt sie weg oder schreibt „?“), 2 Ablesungen/s → ≥ 98 % der Körbe', () => {
+  const { zustand, koerbe, rnd } = spiel(11);
+  const verdeck = (txt) => { const fr = rnd() < 0.5; let out = ''; for (const ch of txt) out += /\d/.test(ch) && rnd() < 0.3 ? (fr ? '?' : '') : ch; return /\d/.test(out) ? out.replace(/^:|:$/g, '') : '-'; };
+  const zeiten = kiZeiten(0, zustand.length, 2), samples = [];
+  for (let i = 0; i < zeiten.length; i += BILDER_JE_ANFRAGE) {
+    const teil = zeiten.slice(i, i + BILDER_JE_ANFRAGE);
+    const r = leseAntwort(teil.map((t, j) => { const z = zustand[Math.floor(t)]; return `${j + 1}|${verdeck(String(z.h))}|${verdeck(String(z.a))}|${verdeck(fmt(z.c))}|${z.p}|${z.fh}|${z.fa}`; }).join('\n'), teil.length);
+    teil.forEach((t, j) => samples.push(zeileAus(t, r[j])));
+  }
+  const ch = scoreChanges(samples, {});
+  let ok = 0;
+  for (const k of koerbe) if (ch[k.side].changes.some((c) => c.to === k.to && Math.abs(c.t - k.t) <= 3)) ok++;
+  assert.ok(ok / koerbe.length >= 0.98, `${ok}/${koerbe.length}`);
+  assert.equal(ch.home.changes.at(-1).to, zustand.at(-1).h); assert.equal(ch.away.changes.at(-1).to, zustand.at(-1).a);
+});
+
+test('„?“ für dunkle Ziffern wird verstanden', () => {
+  const [r] = leseAntwort('1|3?|?1|6:?3|2|-|-', 1);
+  assert.equal(r.homeTxt, '3?'); assert.equal(r.home, null); assert.equal(r.awayTxt, '?1'); assert.equal(r.clockRaw, 'x6?3');
+  const s = zeileAus(5, r);
+  assert.ok(s[5].h && s[5].a && s[5].c);
+});
+
 if (failed) { console.log(`\n${failed} Test(s) fehlgeschlagen`); process.exit(1); }
 console.log('\nAlle KI-Scan-Tests bestanden.');
