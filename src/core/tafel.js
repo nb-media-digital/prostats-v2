@@ -4,6 +4,7 @@
 // - Tafel-Position über das Video beurteilen
 // - 60-Sekunden-Probe auswerten (wie viel war lesbar, was ist einzurichten)
 import { probsOf, clockReadings } from './timeline.js';
+import { REGELN } from './regeln.js';
 
 /** Felder, die vor dem Scan bestätigt sein müssen. */
 export const PFLICHT = ['home', 'away', 'clock'];
@@ -115,13 +116,13 @@ export function rowsFromSamples(samples) {
 // ---------------------------------------------------------------- Spielbeginn
 
 /**
- * Spielbeginn finden: erstes Bild, in dem die Uhr von der vollen Viertel-Länge (10:00, sonst 12:00/8:00)
- * herunterläuft und der Stand 0:0 ist. Aufwärm-Uhren, die ohne Halt herunterlaufen und bei 0:0 bleiben,
+ * Spielbeginn finden: erstes Bild, in dem die Uhr von der vollen Viertel-Länge (10:00, siehe regeln.js;
+ * andere Längen über `lens`) herunterläuft und der Stand 0:0 ist. Aufwärm-Uhren, die ohne Halt herunterlaufen und bei 0:0 bleiben,
  * zählen nicht. rows: [{ t, h, a, c, kann }] (beliebiger Abstand, sortiert).
  * Rückgabe { t, len, sicher } – sicher = false: nur geschätzt (keine Ablesung der vollen Länge davor, z. B. bei
  * grobem Abstand), dann mit dichteren Ablesungen um t verfeinern – oder null.
  */
-export function findGameStart(rows, { lens = [600, 720, 480] } = {}) {
+export function findGameStart(rows, { lens = [REGELN.viertelSek] } = {}) {
   const isL = (r, L) => r.kann?.includes(L) || r.c === L;
   for (const L of lens) {
     for (let k = 0; k < rows.length; k++) {
@@ -274,13 +275,13 @@ export function probeSummary(samples, { ziel = 0.9, shifts = null } = {}) {
     out.felder[k] = { lesbar: good, leer, wechsel };
     if (good >= ziel && wechsel <= n * 0.05) continue;
     const name = NAMEN[k];
-    if (leer >= 0.4) out.hinweise.push(`${name}: In der Box ist oft keine Ziffer zu sehen (${Math.round(leer * 100)} %). Box über die Ziffern legen${k === 'clock' ? ' – bei 10:00 auch die 1 einschließen' : ''}.`);
-    else if (wechsel > n * 0.05) out.hinweise.push(`${name}: Der Wert springt hin und her (Ziffern werden verwechselt). Im 20-Stellen-Check falsch gelesene Stellen antippen und den echten Wert eintragen.`);
-    else out.hinweise.push(`${name}: nur ${Math.round(good * 100)} % sicher gelesen. Im 20-Stellen-Check falsch gelesene Stellen korrigieren oder die Box enger um die Ziffern ziehen.`);
+    if (leer >= 0.4) out.hinweise.push(`${name}: In der Box ist oft keine Ziffer zu sehen (${Math.round(leer * 100)} %). Unter „Anzeigetafel“ → „Ansehen / korrigieren“ den Rahmen über die Ziffern legen${k === 'clock' ? ' – bei 10:00 auch die 1 einschließen' : ''}.`);
+    else if (wechsel > n * 0.05) out.hinweise.push(`${name}: Der Wert springt hin und her (Ziffern werden verwechselt). Unter „Anzeigetafel“ → „Ansehen / korrigieren“ das Feld wählen und bei „Liest falsch?“ den echten Wert merken.`);
+    else out.hinweise.push(`${name}: nur ${Math.round(good * 100)} % sicher gelesen. Unter „Anzeigetafel“ → „Ansehen / korrigieren“ den Rahmen enger um die Ziffern setzen oder bei „Liest falsch?“ den echten Wert merken.`);
   }
   if (shifts?.length) {
     const big = shifts.filter((d) => d && (Math.abs(d.dx) > 0.01 || Math.abs(d.dy) > 0.01)).length / shifts.length;
-    if (big > 0.3) out.hinweise.push('Die Kamera bewegt sich in der ersten Minute. Kamera-Ausgleich an lassen; wackelt sie stark, die Tafel an einer ruhigen Stelle neu markieren.');
+    if (big > 0.3) out.hinweise.push('Die Kamera bewegt sich in der ersten Minute. Kamera-Ausgleich an lassen; wackelt sie stark, die Tafel an einer ruhigen Stelle neu einrichten.');
   }
   out.ok = out.gesamt >= ziel;
   if (!out.ok && !out.hinweise.length) out.hinweise.push(`Nur ${Math.round(out.gesamt * 100)} % der Bilder mit Heim, Gast und Uhr sicher gelesen. Im 20-Stellen-Check falsch gelesene Stellen korrigieren.`);

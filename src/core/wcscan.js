@@ -62,7 +62,7 @@ export function createPool({ n, fields = null, stab = null, sets = null, rot = 0
   const setAt = (t) => { let k = 0; for (let i = 1; i < S.length; i++) if (t >= S[i].ab - 1e-9) k = i; return k; };
   const workers = [];
   let inflight = 0, waiters = [], failed = null;
-  const counter = S.map(() => 0), shift = S.map(() => null);
+  const counter = S.map(() => 0), shift = S.map(() => null), sticky = new Map();
   const notify = () => { const w = waiters; waiters = []; for (const f of w) f(); };
   const ready = [];
   for (let i = 0; i < n; i++) {
@@ -75,8 +75,10 @@ export function createPool({ n, fields = null, stab = null, sets = null, rot = 0
         if (m.type === 'ready') { res(); return; }
         if (m.type !== 'row') return;
         w.busy--; inflight--;
-        if (m.shift) shift[m.si || 0] = m.shift;
-        onRow(m);
+        for (const r of m.rows || [m]) {
+          if (r.shift) shift[r.si || 0] = r.shift;
+          onRow(r);
+        }
         notify();
       };
     }));
@@ -89,16 +91,27 @@ export function createPool({ n, fields = null, stab = null, sets = null, rot = 0
     get inflight() { return inflight; },
     get failed() { return failed; },
     setAt,
-    dispatch(frame, t) {
+    /** Bild lesen lassen. burst = { key, last }: Mehrbild-Lesen – alle Bilder einer Stelle gehen an denselben Worker. */
+    dispatch(frame, t, burst = null) {
       const si = setAt(t);
-      const measure = !!S[si].stab && counter[si] % 4 === 0;
-      counter[si]++;
-      let w = workers[0];
-      if (!measure) for (const x of workers) if (x.busy < w.busy) w = x;
+      let w = burst ? sticky.get(burst.key) : null, measure = false;
+      if (!w) {
+        measure = !!S[si].stab && counter[si] % 4 === 0;
+        counter[si]++;
+        w = workers[0];
+        if (!measure) for (const x of workers) if (x.busy < w.busy) w = x;
+        if (burst && !burst.last) sticky.set(burst.key, w);
+      } else if (burst.last) sticky.delete(burst.key);
       w.busy++; inflight++;
-      w.postMessage({ type: 'frame', frame, t, si, shift: shift[si], measure, id: counter[si] }, [frame]);
+      w.postMessage({ type: 'frame', frame, t, si, shift: shift[si], measure, id: counter[si], burst }, [frame]);
     },
     wait(ms = 15) { return new Promise((r) => { waiters.push(r); setTimeout(r, ms); }); },
+    /** Angefangene Mehrbild-Stellen lesen (letztes Bild fehlte, z. B. am Ende oder beim Anhalten). */
+    async flush() {
+      sticky.clear();
+      for (const w of workers) { w.busy++; inflight++; w.postMessage({ type: 'flush' }); }
+      await this.drain();
+    },
     async drain() { while (inflight > 0 && !failed) await this.wait(); },
     terminate() { for (const w of workers) w.terminate(); },
   };

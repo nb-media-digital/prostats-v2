@@ -2,6 +2,9 @@
 // Eingabe sind fertige Ausschnitte (ImageData-ähnlich: { data, width, height }), Höhe CROP_H.
 import { recognize, addSamples } from './digits.js';
 import { prepare, readSlots } from './net.js';
+import { readLed, fuseReads, resultFromProbs } from './led.js';
+import { LABELS } from './net.js';
+import { ERLAUBT } from './regeln.js';
 
 export const FIELD_DEFS = {
   home: { label: 'Heim-Punkte', color: '#ECEDEF', maxDigits: 3, required: true },
@@ -63,7 +66,38 @@ export function optsFor(key, f, extra = {}) {
  * Ein Feld lesen. Sind die festen Ziffernplaetze bekannt (f.layout, aus dem 20-Stellen-Check),
  * entscheidet das neuronale Netz je Platz: 0–9 oder leer. Sonst die alte Formerkennung.
  */
+/**
+ * Spielregeln beim Lesen: Viertel zeigt nur 1–4, Teamfouls nur 0–5. Andere Ziffern sind Fehllesungen –
+ * es zählt die wahrscheinlichste erlaubte Ziffer (oder „leer“).
+ */
+export function nachRegeln(key, r) {
+  const allow = ERLAUBT[key];
+  const d = r?.digits;
+  if (!allow || !d || d.length !== 1 || !d[0].probs) return r;
+  const p = d[0].probs.map((v, i) => (LABELS[i] === 'x' || allow.includes(LABELS[i]) ? v : 0));
+  const sum = p.reduce((a, b) => a + b, 0);
+  if (!(sum > 0)) return r;
+  const out = resultFromProbs([p.map((v) => v / sum)]);
+  out.digits[0] = { ...d[0], ...out.digits[0] };
+  return { ...r, ...out };
+}
+
 export function readImage(img, key, f, extra = {}) {
+  return nachRegeln(key, readImageRaw(img, key, f, extra));
+}
+
+function readImageRaw(img, key, f, extra = {}) {
+  // Vom Tafel-Assistenten gefundene LED-Ziffernplätze: Segment für Segment lesen (flackerfest zusammen mit mergeMax)
+  if (f.led?.cells?.length && !extra.target) {
+    // Standard: das Netz auf den vom Assistenten gefundenen Ziffernplätzen (gemessen am künstlichen 4K-Video
+    // mit Flackern am besten); 'led' = nur Segmente, 'beide' = beide Leser zusammen
+    const leser = f.led.leser || 'netz';
+    if (leser !== 'led' && f.layout?.slots?.length) {
+      const n = readSlots(prepare(img), f.layout, { samples: f.samples });
+      return { ...(leser === 'beide' ? fuseReads(n, readLed(img, f.led), 0.7) : n), empty: false, bin: null };
+    }
+    return { ...readLed(img, f.led), bin: null };
+  }
   if (f.layout?.slots?.length && !extra.target) {
     const r = readSlots(prepare(img), f.layout, { samples: f.samples });
     return { ...r, empty: false, net: true, bin: null };

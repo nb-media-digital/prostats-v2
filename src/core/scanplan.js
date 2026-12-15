@@ -149,20 +149,62 @@ export function finePlan(s, windows, { all = FEIN_ALLE_LESEN, step = 1, have = [
   return { feed, want, n: want.size };
 }
 
+/** Flackern der LEDs: je Lesestelle so viele Bilder direkt hintereinander zusammenfassen (hellster Wert). */
+export const MEHRBILD = 3;
+
+/**
+ * Mehrbild-Lesen: zu jedem gewollten Bild (Anker) die nächsten n−1 Bilder in Anzeige-Reihenfolge dazunehmen
+ * (innerhalb derselben Bildgruppe) und die Feed-Liste so erweitern, dass sie dekodiert werden.
+ * Rückgabe { feed, want, n, burst: Map(µs eines Bilds → { key: µs des Ankers, last }) } (burst = null bei n ≤ 1).
+ */
+export function burstPlan(s, plan, n = MEHRBILD) {
+  if (n <= 1 || !plan.want.size) return { ...plan, burst: null };
+  const G = gops(s);
+  const gOf = new Int32Array(s.count);
+  G.forEach((g, j) => { for (let i = g.start; i < g.end; i++) gOf[i] = j; });
+  const order = Array.from({ length: s.count }, (_, i) => i).sort((a, b) => s.time[a] - s.time[b]);
+  const posOf = new Int32Array(s.count);
+  order.forEach((i, k) => { posOf[i] = k; });
+  const idxOf = new Map();
+  for (let i = 0; i < s.count; i++) idxOf.set(usOf(s.time[i]), i);
+  const burst = new Map(), need = new Map();
+  for (const u of plan.want) {
+    const i = idxOf.get(u);
+    if (i === undefined) continue;
+    const list = [i];
+    for (let k = posOf[i] + 1; list.length < n && k < order.length; k++) {
+      const j = order[k];
+      if (gOf[j] !== gOf[i] || plan.want.has(usOf(s.time[j])) || burst.has(usOf(s.time[j]))) break;
+      list.push(j);
+    }
+    list.forEach((j, q) => {
+      burst.set(usOf(s.time[j]), { key: u, last: q === list.length - 1 });
+      need.set(gOf[j], Math.max(need.get(gOf[j]) ?? -1, j));
+    });
+  }
+  const feed = new Set(plan.feed);
+  for (const [g, last] of need) {
+    // bis zum letzten gebrauchten Bild alles ab dem Schlüsselbild (sicher für B-Bilder), sofern noch nicht drin
+    for (let i = G[g].start; i <= last; i++) feed.add(i);
+  }
+  return { ...plan, feed: [...feed].sort((a, b) => a - b), burst };
+}
+
 /** Bestimmte Bilder (Zeiten) dekodieren, z. B. für PaddleOCR: kleinste Gruppen, die sie enthalten. */
 export function framesPlan(s, times) {
   const G = gops(s);
-  const want = new Set(), useG = new Set();
+  const want = new Set(), useG = new Map();               // Gruppe -> letzter gebrauchter Index (Dekodier-Reihenfolge)
   for (const t of times) {
     let best = -1, bd = Infinity;
     for (let i = 0; i < s.count; i++) { const d = Math.abs(s.time[i] - t); if (d < bd) { bd = d; best = i; } }
     if (best < 0) continue;
     want.add(usOf(s.time[best]));
     const j = G.findIndex((g) => best >= g.start && best < g.end);
-    if (j >= 0) useG.add(j);
+    if (j >= 0) useG.set(j, Math.max(useG.get(j) ?? -1, best));
   }
+  // je Gruppe nur bis zum gebrauchten Bild dekodieren (ein Bild hängt nur von früher dekodierten ab)
   const feed = [];
-  for (const j of [...useG].sort((x, y) => x - y)) for (let i = G[j].start; i < G[j].end; i++) feed.push(i);
+  for (const j of [...useG.keys()].sort((x, y) => x - y)) for (let i = G[j].start; i <= useG.get(j); i++) feed.push(i);
   return { feed, want, n: want.size };
 }
 
