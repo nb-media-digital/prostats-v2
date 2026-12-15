@@ -2,6 +2,9 @@
 
 Neueste oben. Format: Datum – Version – was sich für Niclas ändert.
 
+## 2026-12-15 (6) – Knopf „🏀 Sprungball ist jetzt“ · App-Version `2026-12-15.6`
+- Reiter Scan, neben „Von/bis“: Video an den Sprungball spulen, Knopf drücken → Spielbeginn = diese Stelle, „Von“ 3 s davor. Wird gespeichert (`calibration.spielbeginn` mit `sprungball: true`) und vom Verlauf als Spielbeginn genutzt (davor zählt nichts). „Hin“ springt zurück zur markierten Stelle. Anlass: Niclas' Spiel 05.12. – automatische Spielbeginn-Suche fand nichts, das Aufwärmen lieferte falsche frühe Stände.
+
 ## 2026-12-15 (5) – KI-Scan gegen langsames Flackern: Bilder über die Sekunde verteilt, „?“ für dunkle Ziffern · App-Version `2026-12-15.5`
 - Zweiter echter KI-Scan von Niclas (Spiel 05.12., 1 Ablesung/s, 0,12 $): Die KI antwortet jetzt (4.736 von 4.738 verstanden), aber Endstand 37:40 statt 57:55. Lern-Protokoll: Die Tafel flackert so langsam, dass auch nach 3 Bildern direkt hintereinander ganze Ziffern dunkel sind („3“ statt 31, „2“ statt 29, Uhr „5“ statt 6:53). Die KI liest also richtig, was sie sieht – auf dem Bild fehlt aber die Hälfte.
 - **Mehr Bilder je Ablesung, über die Zeit verteilt:** je Ablesung 8 Bilder über bis zu 0,9 s (bei 2/s über 0,45 s) statt 3 Bilder in 0,1 s – hellster Wert je Bildpunkt. Kostet bei der KI nichts extra (weiter 1 Bild je Ablesung), nur etwas mehr Dekodieren.
