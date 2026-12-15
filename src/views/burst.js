@@ -19,18 +19,18 @@ function outSize(sw, sh, { maxW = 1920, maxH = 100000, minH = 0 } = {}) {
  * rect = Ausschnitt (0..1, angezeigte Lage) oder null = ganzes Bild. Größe: maxW/maxH/minH.
  * Rückgabe [{ t, img }] in der Reihenfolge von times (img = null, wenn nichts kam).
  */
-export async function grabBursts(ctx, times, { n = MEHRBILD, rect = null, maxW = 1920, maxH = 100000, minH = 0, probe = null, onProgress = () => {}, shouldStop = () => false } = {}) {
+export async function grabBursts(ctx, times, { n = MEHRBILD, spanS = 0, rect = null, maxW = 1920, maxH = 100000, minH = 0, probe = null, onProgress = () => {}, shouldStop = () => false } = {}) {
   // probe: Ergebnis von probeVideo() wiederverwenden (bei vielen Aufrufen hintereinander, z. B. KI-Scan in Stücken)
   const pr = probe || (ctx.file ? await probeVideo(ctx.file).catch(() => ({ ok: false })) : { ok: false });
   if (pr.ok) {
-    try { return await viaCodecs(ctx, pr, times, { n, rect, maxW, maxH, minH, onProgress, shouldStop }); } catch (e) { console.warn('Bilder per WebCodecs gingen nicht, nehme das Video-Element', e); }
+    try { return await viaCodecs(ctx, pr, times, { n, spanS, rect, maxW, maxH, minH, onProgress, shouldStop }); } catch (e) { console.warn('Bilder per WebCodecs gingen nicht, nehme das Video-Element', e); }
   }
-  return viaVideo(ctx, times, { n, rect, maxW, maxH, minH, onProgress, shouldStop });
+  return viaVideo(ctx, times, { n, spanS, rect, maxW, maxH, minH, onProgress, shouldStop });
 }
 
 const ORDER = new WeakMap();   // Bilder nach Zeit sortiert, je Video einmal
 
-async function viaCodecs(ctx, pr, times, { n, rect, maxW, maxH, minH, onProgress, shouldStop }) {
+async function viaCodecs(ctx, pr, times, { n, spanS, rect, maxW, maxH, minH, onProgress, shouldStop }) {
   const v = pr.video, s = v.samples, rot = v.rotation || 0;
   const vw = rot % 180 ? v.codedHeight : v.codedWidth, vh = rot % 180 ? v.codedWidth : v.codedHeight;
   const r = rect || { x: 0, y: 0, w: 1, h: 1 };
@@ -41,7 +41,7 @@ async function viaCodecs(ctx, pr, times, { n, rect, maxW, maxH, minH, onProgress
   if (!order) { order = Array.from({ length: s.count }, (_, i) => i).sort((a, b) => s.time[a] - s.time[b]); ORDER.set(s, order); }
   const anchorOf = (t) => { let lo = 0, hi = order.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (s.time[order[m]] < t) lo = m + 1; else hi = m; } const a = order[lo], b = order[Math.max(0, lo - 1)]; const da = Math.abs(s.time[a] - t), db = Math.abs(s.time[b] - t); return usOf(s.time[da < db || (da === db && a < b) ? a : b]); };   // wie framesPlan: bei Gleichstand das früher dekodierte Bild
   const anchors = times.map(anchorOf);
-  const plan = burstPlan(s, framesPlan(s, times), n);
+  const plan = burstPlan(s, framesPlan(s, times), n, spanS);
   const canvas = new OffscreenCanvas(w, h), g = canvas.getContext('2d', { willReadFrequently: true });
   g.imageSmoothingQuality = 'high';
   const acc = new Map();
@@ -65,7 +65,7 @@ async function viaCodecs(ctx, pr, times, { n, rect, maxW, maxH, minH, onProgress
   return times.map((t, i) => ({ t, img: acc.get(anchors[i]) || null }));
 }
 
-async function viaVideo(ctx, times, { n, rect, maxW, maxH, minH, onProgress, shouldStop }) {
+async function viaVideo(ctx, times, { n, spanS = 0, rect, maxW, maxH, minH, onProgress, shouldStop }) {
   const v2 = document.createElement('video');
   v2.muted = true; v2.preload = 'auto'; v2.src = ctx.url;
   await new Promise((res) => { v2.onloadeddata = res; v2.onerror = res; });
@@ -81,7 +81,7 @@ async function viaVideo(ctx, times, { n, rect, maxW, maxH, minH, onProgress, sho
     if (shouldStop()) break;
     const list = [];
     for (let k = 0; k < n; k++) {
-      await seekTo(v2, times[i] + k / 30);
+      await seekTo(v2, times[i] + (spanS > 0 && n > 1 ? (k * spanS) / (n - 1) : k / 30));
       g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
       g.drawImage(v2, sx, sy, sw, sh, 0, 0, w, h);
       list.push(g.getImageData(0, 0, w, h));

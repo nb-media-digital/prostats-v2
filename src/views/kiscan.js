@@ -116,7 +116,7 @@ export function kiScanCard(ctx, { range, onDone = () => {} } = {}) {
 
   const keyHost = h('div', { class: 'stack' });
   const rateSel = h('select', { 'aria-label': 'KI-Ablesungen pro Sekunde', onChange: () => { ls.set('ps2:ki-rate', rateSel.value); renderCost(); } },
-    h('option', { value: '1' }, '1 pro Sekunde (am günstigsten)'),
+    h('option', { value: '1' }, '1 pro Sekunde (am günstigsten, ungenauer)'),
     h('option', { value: '2' }, '2 pro Sekunde (empfohlen)'),
     h('option', { value: '3' }, '3 pro Sekunde'),
     h('option', { value: '4' }, '4 pro Sekunde (am genauesten)'));
@@ -170,7 +170,7 @@ export function kiScanCard(ctx, { range, onDone = () => {} } = {}) {
       const si = setIndexAt(sets, a + 1e-3), set = sets[si];
       const b = Math.min(to, a + STUECK_S, Number.isFinite(set.bis) ? set.bis : Infinity);
       const times = kiZeiten(a, b, jeSek);
-      if (times.length) out.push({ von: a, bis: b, times, box: tafelBox(c, set.i), fields: set.fields });
+      if (times.length) out.push({ von: a, bis: b, times, jeSek, box: tafelBox(c, set.i), fields: set.fields });
       a = b;
     }
     return out;
@@ -201,7 +201,10 @@ export function kiScanCard(ctx, { range, onDone = () => {} } = {}) {
   let probe = null;
   async function holen(stueck, onProgress = () => {}) {
     if (!probe) probe = await probeVideo(ctx.file).catch(() => ({ ok: false }));
-    return grabBursts(ctx, stueck.times, { rect: stueck.box, maxW: 640, maxH: ZIEL_HOEHE, minH: ZIEL_HOEHE, probe, onProgress, shouldStop: () => stopFlag });
+    // je Ablesung 8 Bilder über fast die ganze Zeit bis zur nächsten Ablesung verteilt (hellster Wert je Bildpunkt):
+    // Niclas' Tafel flackert so langsam, dass bei 3 Bildern direkt hintereinander ganze Ziffern dunkel blieben (Lern-Protokoll 15.12.)
+    const jeSek = stueck.jeSek || Number(rateSel.value) || 2;
+    return grabBursts(ctx, stueck.times, { n: 8, spanS: Math.min(0.9, 0.9 / jeSek), rect: stueck.box, maxW: 640, maxH: ZIEL_HOEHE, minH: ZIEL_HOEHE, probe, onProgress, shouldStop: () => stopFlag });
   }
   /** Bilder [{ t, img }] lesen lassen → { zeilen: [sample], tokIn, tokOut, anfragen, fehler, roh: [{ t, zeile }] } */
   async function lesen(bilder, stueck, onWait) {
