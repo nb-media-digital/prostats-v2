@@ -2,6 +2,12 @@
 
 Neueste oben. Format: Datum – Version – was sich für Niclas ändert.
 
+## 2026-12-15 (4) – KI-Scan: Antworten kamen leer an (Haiku dachte nach) · App-Version `2026-12-15.4`
+- Erster ganzer echter KI-Scan von Niclas (Spiel 05.12., 1:18:58, 4.738 Ablesungen, 0,15 $): **0 % lesbar, 0:0**. Lern-Protokoll: jede Antwort fehlte. Ursache: Claude Haiku 5.5 denkt standardmäßig erst nach („adaptive thinking“); das Nachdenken zählt zu `max_tokens`, und die App erlaubte nur 280 Token je Anfrage – genau so viele wurden je Anfrage verbraucht (132.672 / 474), bevor überhaupt Text kam. Die Tafel-Bilder selbst sind gut lesbar.
+- Behoben: Nachdenken aus (`thinking: { type: 'disabled' }`), mehr Platz für die Antwort (`max_tokens` 200 + 30 je Bild). Nimmt ein Modell das Abschalten nicht an, fragt die App einmal ohne und mit mehr Platz neu.
+- Antworten werden robuster gelesen: auch Markdown-Tabellen, „Bild 3: …“, „3. …“, fett, ohne Nummer (`zerlegeZeile`). Prompt: „nur die Zeilen, kein Markdown“.
+- Schutz: Versteht die App im ersten Stück keine einzige Antwort, stoppt der Scan sofort (keine weiteren Kosten). Der Test an 20 Stellen zeigt dann die Rohantwort der KI. Am Ende warnt die App, wenn weniger als 70 % verstanden wurden. Das Lern-Protokoll enthält jetzt Beispiel-Antworten der KI und die Zahl verstandener Antworten.
+
 ## 2026-12-15 (3) – KI-Scan: Fehler 400 „temperature is deprecated“ behoben · App-Version `2026-12-15.3`
 - Erster echter Test von Niclas: „An 20 Stellen testen“ brach mit „KI-Fehler 400: `temperature` is deprecated for this model“ ab. Claude Haiku 5.5 nimmt den Parameter `temperature` nicht mehr an. Die App schickt ihn jetzt nicht mehr (`src/core/kiscan.js`, `anfrage`). Test angepasst.
 
