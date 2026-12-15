@@ -2,6 +2,14 @@
 
 Neueste oben. Format: Datum – Version – was sich für Niclas ändert.
 
+## 2026-12-15 (5) – KI-Scan gegen langsames Flackern: Bilder über die Sekunde verteilt, „?“ für dunkle Ziffern · App-Version `2026-12-15.5`
+- Zweiter echter KI-Scan von Niclas (Spiel 05.12., 1 Ablesung/s, 0,12 $): Die KI antwortet jetzt (4.736 von 4.738 verstanden), aber Endstand 37:40 statt 57:55. Lern-Protokoll: Die Tafel flackert so langsam, dass auch nach 3 Bildern direkt hintereinander ganze Ziffern dunkel sind („3“ statt 31, „2“ statt 29, Uhr „5“ statt 6:53). Die KI liest also richtig, was sie sieht – auf dem Bild fehlt aber die Hälfte.
+- **Mehr Bilder je Ablesung, über die Zeit verteilt:** je Ablesung 8 Bilder über bis zu 0,9 s (bei 2/s über 0,45 s) statt 3 Bilder in 0,1 s – hellster Wert je Bildpunkt. Kostet bei der KI nichts extra (weiter 1 Bild je Ablesung), nur etwas mehr Dekodieren.
+- **„?“ für dunkle Ziffern:** Der Prompt erklärt das Flackern und bittet um „3?“, „?1“, „6:?3“ statt einer einzelnen sichtbaren Ziffer. Die App versteht „?“ (irgendeine Ziffer).
+- **Verlauf rechnet mit fehlenden Ziffern:** Eine fehlende Zehner-Ziffer zählt nur schwach als „leer“, eine einzeln gelesene Ziffer ist unsicherer. In der Simulation (30 % der Ziffern dunkel) mit 2 Ablesungen/s ≥ 98 % der Körbe richtig, Endstand richtig; bei 45 % dunkel: 1/s 83 %, 2/s 93 %, 4/s 100 % (ohne „?“).
+- Empfehlung: **2 Ablesungen pro Sekunde** (bei Niclas' Spiel ≈ 25 Cent), bei starkem Flackern 4.
+- Technik: `burstPlan(s, plan, n, spanS)` + `grabBursts({ spanS })`; `probsFor` mit schwachen führenden Leerstellen und „?“; Tests in `kiscan.test.mjs`.
+
 ## 2026-12-15 (4) – KI-Scan: Antworten kamen leer an (Haiku dachte nach) · App-Version `2026-12-15.4`
 - Erster ganzer echter KI-Scan von Niclas (Spiel 05.12., 1:18:58, 4.738 Ablesungen, 0,15 $): **0 % lesbar, 0:0**. Lern-Protokoll: jede Antwort fehlte. Ursache: Claude Haiku 5.5 denkt standardmäßig erst nach („adaptive thinking“); das Nachdenken zählt zu `max_tokens`, und die App erlaubte nur 280 Token je Anfrage – genau so viele wurden je Anfrage verbraucht (132.672 / 474), bevor überhaupt Text kam. Die Tafel-Bilder selbst sind gut lesbar.
 - Behoben: Nachdenken aus (`thinking: { type: 'disabled' }`), mehr Platz für die Antwort (`max_tokens` 200 + 30 je Bild). Nimmt ein Modell das Abschalten nicht an, fragt die App einmal ohne und mit mehr Platz neu.
