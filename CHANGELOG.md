@@ -2,6 +2,9 @@
 
 Neueste oben. Format: Datum – Version – was sich für Niclas ändert.
 
+## 2026-12-15 (3) – KI-Scan: Fehler 400 „temperature is deprecated“ behoben · App-Version `2026-12-15.3`
+- Erster echter Test von Niclas: „An 20 Stellen testen“ brach mit „KI-Fehler 400: `temperature` is deprecated for this model“ ab. Claude Haiku 5.5 nimmt den Parameter `temperature` nicht mehr an. Die App schickt ihn jetzt nicht mehr (`src/core/kiscan.js`, `anfrage`). Test angepasst.
+
 ## 2026-12-15 (2) – KI-Scan (Claude Haiku), Lern-Protokoll, Abgleich auf den Punkt/die Minute, Highlight-Tape als Video · App-Version `2026-12-15.2`
 Anlass: Niclas' Rückmeldung nach 15.12. (1) – die Tafel-Einrichtung bleibt so, aber das lokale Lesen ist zu schwach. Wunsch: eine **sehr günstige KI-Schnittstelle** (ganzes Spiel für wenige Cent, nur die Anzeigetafel: Minute, Punkte, Teamfouls, Viertel), viele Ablesungen statt Millisekunden-Genauigkeit („weil es flackert, ganz viele Ergebnisse“), ein **Lern-Protokoll** zum Herunterladen, **Abgleich mit dem Spielbericht** automatisch oder „auf die Minute“/„auf den Punkt“, **Highlight-Tapes als Video** mit Einblendung, und ein klarer Ablauf: Anzeigetafel → Scan → Spielbericht → Körbe & Highlights. Entscheidung: Claude Haiku 5.5, wenn unter 50 Cent pro 2-Stunden-Video.
 - **KI-Scan im Reiter „Scan“ (oben, empfohlen):** eigenen Claude-API-Schlüssel eintragen (bleibt nur im Browser), **„An 20 Stellen testen“** (zeigt 20 Tafel-Bilder mit dem, was die KI liest, kostet < 1 Cent), dann **„Ganzes Spiel scannen“**. Wählbar 1–4 Ablesungen pro Sekunde (Standard 2), jede Ablesung aus 3 Bildern zusammengefasst (gegen Flackern). Vorher steht der geschätzte Preis da, während des Scans die echten Kosten, Fortschritt und Restzeit. Pause/Fortsetzen; bei „zu viele Anfragen“ wartet die App von selbst. Kosten: etwa **30–40 Cent für 2 Stunden** bei 2 Ablesungen/s (Haiku 5.5: 0,10 $/0,50 $ je Million Token; Tafel-Ausschnitt 220 px hoch ≈ 100 Token).
