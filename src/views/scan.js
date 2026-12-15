@@ -12,6 +12,7 @@ import { phaseTimer } from '../core/scanplan.js';
 import { fastScan, fastProbe } from './scanfast.js';
 import { fieldSets, setIndexAt, splitAtSets, confirmState, probeSummary, mmss } from '../core/tafel.js';
 import { openVideo, readTimes } from './tafelcheck.js';
+import { kiScanCard } from './kiscan.js';
 
 /** Namen der Messphasen (Anzeige). */
 const PHASEN = { laden: 'Laden', grob: 'Grobdurchgang (Schlüsselbilder)', fein: 'Feindurchgang (±3 s um Änderungen)', zweit: 'PaddleOCR', zweit_rechenzeit: 'PaddleOCR (parallel zum Lesen)', lesen: 'Abspielen + Lesen', nachlesen: 'Lücken nachlesen', verlauf: 'Verlauf berechnen' };
@@ -100,17 +101,35 @@ export function scanPanel(ctx) {
   const paketBtn = h('button', { class: 'btn', onClick: () => exportPaket() }, 'Tafel-Testpaket exportieren');
   const paketStop = h('button', { class: 'btn ghost', style: 'display:none' }, 'Abbrechen');
   const paketStatus = h('p', { class: 'small muted' });
+  // KI-Scan (empfohlen) und Scan ohne KI (lokal) – Bereich Von/Bis gilt für beide
+  const range = () => {
+    const d = ctx.video?.duration || 0;
+    const from = Math.max(0, parseTime(fromInput.value) ?? 0), to = Math.min(d || Infinity, parseTime(toInput.value) || d);
+    return { from, to: Number.isFinite(to) ? to : from };
+  };
+  const ki = kiScanCard(ctx, { range, onDone: () => { renderResult(); updateButtons(); renderMeasure(); ctx.refreshTabs(); } });
+  for (const inp of [fromInput, toInput]) inp.addEventListener('change', () => ki.renderCost());
+  const protoBtn = h('button', { class: 'btn', onClick: () => lernProtokoll() }, 'Lern-Protokoll herunterladen');
+  const protoStatus = h('span', { class: 'small muted' });
+  const lokal = h('details', { class: 'card faq', open: game.scan?.samples?.length && game.scan.weg !== 'ki' && !game.scan.finished ? true : undefined },
+    h('summary', {}, 'Ohne KI scannen (kostenlos, auf deinem Rechner)'),
+    h('div', { class: 'faq-body stack' },
+      h('p', { class: 'hint small', style: { margin: 0 } }, 'Liest die Tafel mit dem eingebauten Ziffern-Netz. Kostet nichts, ist aber bei kleinen oder flackernden Tafeln schwächer als der KI-Scan. Das Video wird direkt dekodiert (Hardware) und in mehreren Rechenkernen gelesen; geht das nicht (z. B. HEVC), spielt die App das Video schnell ab. Du kannst pausieren und später fortsetzen.'),
+      h('div', { class: 'row' }, stepSel, trackSel),
+      h('div', { class: 'row' }, fastLabel), wayLine,
+      h('div', { class: 'row' }, paddleLabel),
+      h('div', { class: 'row' }, stabLabel),
+      h('div', { class: 'row' }, startBtn, resumeBtn, stopBtn, probeBtn),
+      progress, status, live, probeEl, measureBox));
   const el = h('div', { class: 'panel' },
     h('h2', {}, 'Video scannen'),
-    h('p', { class: 'hint' }, 'Der Scan liest die Anzeigetafel ab und merkt sich jede Änderung des Spielstands. Alles läuft auf deinem Rechner, ohne Upload und ohne KI-Kosten. Schneller Scan: Das Video wird direkt dekodiert (Hardware) und in mehreren Rechenkernen gleichzeitig gelesen – erst ein Bild pro Sekunde (Schlüsselbilder), dann ±3 s um jede Änderung von Punkten, Uhr und Viertel im eingestellten Abstand. Geht das nicht (z. B. HEVC ohne Unterstützung), spielt die App das Video wie bisher schnell ab. Du kannst pausieren und später fortsetzen.'),
-    h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Von'), fromInput, h('span', { class: 'small muted' }, 'bis'), toInput, stepSel, trackSel),
+    h('p', { class: 'hint' }, 'Hier wird die Anzeigetafel im ganzen Video abgelesen. Daraus entstehen Spielstand-Verlauf, Uhr, Viertel und Teamfouls – die Grundlage für Körbe und Highlights.'),
+    h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Von'), fromInput, h('span', { class: 'small muted' }, 'bis'), toInput),
     beginLine,
-    h('div', { class: 'row' }, fastLabel), wayLine,
-    h('div', { class: 'row' }, paddleLabel),
-    h('div', { class: 'row' }, stabLabel),
     gateEl,
-    h('div', { class: 'row' }, startBtn, resumeBtn, stopBtn, probeBtn),
-    progress, status, live, probeEl, measureBox, oldHint, stats, gapEl,
+    ki.el,
+    lokal,
+    oldHint, stats, gapEl,
     h('h3', {}, 'Spielstand-Verlauf'),
     nowBox,
     chart,
@@ -118,15 +137,35 @@ export function scanPanel(ctx) {
     h('div', { class: 'row' },
       h('button', { class: 'btn', onClick: () => { clear(fixHost); fixHost.append(correctionCard(ctx, { onDone: () => { clear(fixHost); renderResult(); } })); } }, 'Stand an dieser Videostelle falsch?'),
       h('button', { class: 'btn ghost', onClick: () => { const n = exportTraining(game); toast(n ? `${n} Korrekturen exportiert.` : 'Noch keine Korrekturen.', n ? 'ok' : 'info'); } }, 'Korrekturen exportieren')),
-    h('h3', {}, 'Verlauf zum Synchronisieren'),
-    h('p', { class: 'hint small' }, 'Eine Zeile je Ereignis mit Videozeit, Viertel, Spieluhr, gespielter Zeit und Stand: Start, jeder Korb, Korrekturen des Kampfgerichts, Auszeiten und Pausen (Beginn/Ende), Viertelbeginn, Uhr-Korrekturen, unlesbare Stellen und jede volle Minute. Damit lassen sich Video, Play-by-Play und Statistik später zusammenführen.'),
-    h('div', { class: 'row' },
-      h('button', { class: 'btn', onClick: () => exportVerlauf('csv') }, 'Verlauf als CSV'),
-      h('button', { class: 'btn ghost', onClick: () => exportVerlauf('json') }, 'Verlauf als JSON')),
-    h('h3', {}, 'Tafel-Testpaket'),
-    h('p', { class: 'hint small' }, 'Zum Verbessern der Tafel-Erkennung an echten Spielen: eine ZIP-Datei mit Ausschnitten der Anzeigetafel (2 Bilder pro Sekunde je Feld, nur die Tafel, keine Personen), den Feld-Boxen und – falls geladen – dem Spielbericht ohne Namen (nur Nummern, Stände, Spieluhr). Bereich: Von/Bis oben. Dauert mit dem schnellen Weg etwa so lange wie der Scan, mit dem alten Weg deutlich länger. Etwa 40 MB pro Stunde.'),
-    h('div', { class: 'row' }, paketBtn, paketStop), paketStatus,
+    h('div', { class: 'card stack', style: { background: 'var(--panel2)' } },
+      h('h3', { style: { margin: 0 } }, 'Lern-Protokoll'),
+      h('p', { class: 'hint small', style: { margin: 0 } }, 'Eine ZIP-Datei mit den kniffligen Stellen dieses Scans: Bild der Tafel, was gelesen wurde, was der Verlauf daraus gemacht hat und warum die Stelle schwierig war (z. B. Ablesungen uneinig, Wert gegen die Regeln, nichts erkannt). Lade sie im Chat hoch – damit wird die Erkennung im nächsten Update besser. Nur die Tafel, keine Personen, keine Namen.'),
+      h('div', { class: 'row' }, protoBtn, protoStatus)),
+    h('details', { class: 'card faq' },
+      h('summary', {}, 'Mehr: Verlauf exportieren · Tafel-Testpaket'),
+      h('div', { class: 'faq-body stack' },
+        h('h3', {}, 'Verlauf zum Synchronisieren'),
+        h('p', { class: 'hint small' }, 'Eine Zeile je Ereignis mit Videozeit, Viertel, Spieluhr, gespielter Zeit und Stand: Start, jeder Korb, Korrekturen des Kampfgerichts, Auszeiten und Pausen (Beginn/Ende), Viertelbeginn, Uhr-Korrekturen, unlesbare Stellen und jede volle Minute.'),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn', onClick: () => exportVerlauf('csv') }, 'Verlauf als CSV'),
+          h('button', { class: 'btn ghost', onClick: () => exportVerlauf('json') }, 'Verlauf als JSON')),
+        h('h3', {}, 'Tafel-Testpaket'),
+        h('p', { class: 'hint small' }, 'Zum Verbessern der Tafel-Erkennung an echten Spielen: eine ZIP-Datei mit Ausschnitten der Anzeigetafel (2 Bilder pro Sekunde je Feld, nur die Tafel, keine Personen), den Feld-Boxen und – falls geladen – dem Spielbericht ohne Namen. Bereich: Von/Bis oben. Etwa 40 MB pro Stunde.'),
+        h('div', { class: 'row' }, paketBtn, paketStop), paketStatus)),
     fixHost);
+
+  async function lernProtokoll() {
+    if (!game.scan?.samples?.length) return toast('Erst scannen – dann gibt es ein Protokoll.', 'err');
+    if (!ctx.url) return toast('Bitte zuerst das Video auswählen (für die Bilder der Tafel).', 'err');
+    protoBtn.disabled = true; protoStatus.textContent = 'Suche knifflige Stellen …';
+    try {
+      const { baueProtokoll } = await import('./protokoll.js');
+      const res = await baueProtokoll(ctx, { onProgress: (txt) => { protoStatus.textContent = txt; } });
+      download(res.name, res.blob, 'application/zip');
+      protoStatus.textContent = `Fertig: ${res.stellen} Stellen, ${String(res.mb).replace('.', ',')} MB – Datei ${res.name}. Lade sie im Chat hoch.`;
+    } catch (e) { protoStatus.textContent = `Nicht fertig: ${e.message}`; toast(e.message, 'err'); }
+    finally { protoBtn.disabled = false; }
+  }
 
   async function exportPaket() {
     if (!ctx.url) { toast('Bitte zuerst das Video auswählen.', 'err'); return; }
@@ -576,9 +615,11 @@ export function scanPanel(ctx) {
 
   function updateButtons() {
     const s = game.scan;
-    startBtn.disabled = running || !gateOk({ quiet: true });
-    probeBtn.disabled = running;
-    resumeBtn.style.display = !running && s?.samples?.length && !s.finished ? '' : 'none';
+    startBtn.disabled = running || ki.running || !gateOk({ quiet: true });
+    probeBtn.disabled = running || ki.running;
+    resumeBtn.style.display = !running && s?.samples?.length && !s.finished && s.weg !== 'ki' ? '' : 'none';
+    ki.updateButtons();
+    if (s?.weg === 'ki') { if (!running) { bar.style.width = '0%'; status.textContent = ''; } return; }
     stopBtn.style.display = running ? '' : 'none';
     if (!running && s && s.weg === 'webcodecs' && !s.finished) {
       bar.style.width = s.phase === 'grob' ? '30%' : '75%';
@@ -747,5 +788,5 @@ export function scanPanel(ctx) {
 
   updateButtons();
   requestAnimationFrame(renderResult);
-  return { el, destroy() { stopFlag = true; off(); for (const ev of ['loadstart', 'loadedmetadata', 'error']) ctx.video.removeEventListener(ev, updateWay); } };
+  return { el, destroy() { stopFlag = true; ki.destroy(); off(); for (const ev of ['loadstart', 'loadedmetadata', 'error']) ctx.video.removeEventListener(ev, updateWay); } };
 }

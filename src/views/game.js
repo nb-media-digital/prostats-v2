@@ -262,7 +262,7 @@ export async function renderGame(root, id) {
     ['calib', 'Anzeigetafel', () => store.progressOf(game).calib],
     ['scan', 'Scan', () => store.progressOf(game).scan > 0],
     ['report', 'Spielbericht', () => store.progressOf(game).report],
-    ['events', 'Körbe', () => store.progressOf(game).events > 0],
+    ['events', 'Körbe & Highlights', () => store.progressOf(game).events > 0],
     ['pruef', 'Prüfbericht', () => (game.events || []).some((r) => r.pruefung?.v)],
   ];
   const pg = store.progressOf(game);

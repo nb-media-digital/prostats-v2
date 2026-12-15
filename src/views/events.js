@@ -5,6 +5,7 @@ import { scoreChanges, smoothSamples } from '../core/timeline.js';
 import { correctionCard, exportTraining } from './correct.js';
 import { matchEvents, pointsByPlayer } from '../core/match.js';
 import { scoreOpts } from '../core/gameopts.js';
+import { tapeClips, tapeLength, recordTape } from './tape.js';
 
 const STATUS = { ok: ['ok', 'ok'], pruefen: ['prüfen', 'warn'], geschaetzt: ['geschätzt', ''] };
 
@@ -16,7 +17,14 @@ export function eventsPanel(ctx) {
   const tableHost = h('div');
   const editor = h('div');
   const summary = h('div', { class: 'stack' });
-  const el = h('div', { class: 'panel' }, h('h2', {}, 'Körbe'), head, tableHost, editor, summary);
+  const tapeHost = h('div');
+  const el = h('div', { class: 'panel' }, h('h2', {}, 'Körbe & Highlights'), head, tableHost, editor, tapeHost, summary);
+  const MODI = [['auto', 'Automatisch'], ['punkt', 'Auf den Punkt'], ['minute', 'Auf die Minute']];
+  const MODUS_TEXT = {
+    auto: 'Jeder Stand auf der Tafel wird dem Korb im Bericht zugeordnet, der genau diesen Stand gebracht hat. Fehlt ein Korb auf der Tafel, legt ihn die App über seine Minute aus dem Bericht ins Video.',
+    punkt: 'Nur über den Stand: Tafel „Heim 12 → 14“ + Bericht „Heim erreicht 14 durch Nr. 7“. Körbe, die auf der Tafel fehlen, werden zwischen die Nachbarn geschätzt.',
+    minute: 'Nur über die Minute aus dem Bericht: Jeder Korb kommt in seine Spielminute (über die gelesene Uhr) und dort auf die passende Änderung der Tafel. Gut, wenn die Tafel-Punkte unsicher sind.',
+  };
 
   const sideName = (side) => (side === 'home' ? game.heim : game.gast);
   const roster = (side) => {
@@ -32,7 +40,7 @@ export function eventsPanel(ctx) {
     // Mit Spielbericht: nur Staende, die es laut Bericht wirklich gab, sind moeglich
     const opts = scoreOpts(game);
     const changes = scoreChanges(game.scan.samples, opts);
-    const rows = matchEvents({ changes, report: game.report || null, swap: !!game.report_swap, samples: smoothSamples(game.scan.samples, opts) });
+    const rows = matchEvents({ changes, report: game.report || null, swap: !!game.report_swap, samples: smoothSamples(game.scan.samples, opts), modus: game.calibration?.abgleich || 'auto' });
     ctx.save({ events: rows }, true);
     ctx.refreshTabs();
     selected = null;
@@ -67,6 +75,16 @@ export function eventsPanel(ctx) {
     head.append(h('p', { class: 'hint' }, game.report
       ? 'Jede Spielstand-Änderung aus dem Video wird über den Stand mit dem Spielbericht verknüpft: Wann aus dem Video, wer aus dem Bericht.'
       : 'Ohne Spielbericht siehst du jeden Korb mit Punkten und Zeit. Lade unter „Spielbericht“ das PDF, dann stehen die Schützen automatisch dabei.'));
+    if (game.report) {
+      const modus = game.calibration?.abgleich || 'auto';
+      head.append(h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Abgleich mit dem Spielbericht'),
+        h('div', { class: 'seg' }, ...MODI.map(([v, label]) => h('button', { 'aria-pressed': String(v === modus), onClick: () => {
+          if (v === modus) return;
+          ctx.save({ calibration: { ...(game.calibration || {}), abgleich: v } });
+          if (game.events?.length && hasScan) runMatch(); else render();
+        } }, label)))),
+      h('p', { class: 'hint small', style: { margin: 0 } }, MODUS_TEXT[modus]));
+    }
     head.append(h('div', { class: 'row' },
       h('button', { class: 'btn primary', disabled: !hasScan, onClick: runMatch }, game.events?.length ? 'Neu abgleichen' : 'Abgleichen'),
       game.events?.length ? h('button', { class: 'btn', onClick: exportJson }, 'Export JSON') : null,
@@ -137,6 +155,38 @@ export function eventsPanel(ctx) {
         } }, 'Stand hier falsch?'))));
   }
 
+  // ---------- Highlight-Tape: Körbe aus der Liste (mit Filter) als ein Video mit Einblendung ----------
+  let taping = false, tapeStop = false;
+  function renderTape() {
+    clear(tapeHost);
+    if (!game.events?.length) return;
+    const rows = filtered().filter((r) => r.pts > 0 && !r.ignored && r.t !== null);
+    const clips = tapeClips(rows);
+    const len = tapeLength(clips);
+    const bar = h('div'), prog = h('div', { class: 'progress' }, bar), info = h('div', { class: 'small muted' });
+    const go = h('button', { class: 'btn primary', disabled: !clips.length || taping || !ctx.url }, 'Tape als Video erstellen');
+    const stop = h('button', { class: 'btn ghost', style: { display: 'none' } }, 'Abbrechen');
+    const preview = h('button', { class: 'btn', disabled: !clips.length || !ctx.url, onClick: () => ctx.playList(clips.map((c) => ({ from: c.from, to: c.to }))) }, '▶ Vorschau');
+    stop.onclick = () => { tapeStop = true; info.textContent = 'Breche ab …'; };
+    go.onclick = async () => {
+      if (taping) return;
+      taping = true; tapeStop = false; go.disabled = true; stop.style.display = '';
+      try {
+        ctx.video.pause();
+        const file = await recordTape(ctx, rows, { shouldStop: () => tapeStop, onProgress: (p, txt) => { bar.style.width = `${(p * 100).toFixed(1)}%`; info.textContent = `${txt} · ${Math.round(p * 100)} %`; } });
+        const a = h('a', { href: URL.createObjectURL(file), download: file.name }); document.body.append(a); a.click(); a.remove();
+        info.textContent = `Fertig: ${file.name} (${(file.size / 1e6).toFixed(1)} MB). Das Video liegt nur auf deinem Gerät.`;
+        toast('Highlight-Tape gespeichert.', 'ok');
+      } catch (e) { info.textContent = `Nicht fertig: ${e.message}`; toast(e.message, 'err'); }
+      finally { taping = false; go.disabled = false; stop.style.display = 'none'; }
+    };
+    const was = [teamFilter !== 'all' ? sideName(teamFilter) : 'beide Teams', playerFilter ? 'ein Spieler' : '', statusFilter !== 'all' ? 'nur „zu prüfen“' : ''].filter(Boolean).join(', ');
+    tapeHost.append(h('div', { class: 'card stack', style: { background: 'var(--panel2)' } },
+      h('h3', { style: { margin: 0 } }, 'Highlight-Tape'),
+      h('p', { class: 'hint small', style: { margin: 0 } }, `Alle Körbe aus der Liste oben (${was}) hintereinander als ein Video. Eingeblendet: wer getroffen hat, wie viele Punkte, Stand danach, Viertel und Uhr. ${rows.length} Körbe · ${fmtTime(len)} lang – die Aufnahme dauert so lange wie das Tape. Mit den Filtern oben machst du ein Tape für ein Team oder einen Spieler.`),
+      h('div', { class: 'row' }, go, preview, stop), prog, info));
+  }
+
   function renderSummary() {
     clear(summary);
     if (!game.events?.length) return;
@@ -180,7 +230,7 @@ export function eventsPanel(ctx) {
     download(`${fileBase()}.csv`, [cols.join(';'), ...rows.map((r) => cols.map((c) => esc(r[c])).join(';'))].join('\n'), 'text/csv;charset=utf-8');
   }
 
-  function render() { renderHead(); renderTable(); renderEditor(); renderSummary(); }
+  function render() { renderHead(); renderTable(); renderEditor(); if (!taping) renderTape(); renderSummary(); }
   render();
   return { el };
 }
