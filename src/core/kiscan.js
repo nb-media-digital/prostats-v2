@@ -70,7 +70,7 @@ export function systemText({ fields = null, box = null, viertelSek = REGELN.vier
     'Auf der Tafel stehen: Punkte HEIM und Punkte GAST (große Zahlen), die Spielzeit, das Viertel und die Teamfouls je Mannschaft. Beschriftungen wie HEIM, GÄSTE, FOULS, VIERTEL, SPIELZEIT sind keine Zahlen.',
     ...(lage.length ? ['Lage der Zahlen auf diesen Bildern:', ...lage] : []),
     `Regeln: ${REGELN.viertel} Viertel à ${mm} Minuten. Die Uhr zählt von ${mm}:00 auf 0:00 herunter; in der letzten Minute zeigt sie oft Sekunden mit Zehnteln (z. B. 55.2). Punkte sind 0–${REGELN.punkteMax}. Teamfouls 0–${REGELN.foulsMax}. Viertel 1–${REGELN.viertel}.`,
-    'Antworte je Bild mit genau einer Zeile in diesem Format (ohne weiteren Text):',
+    'Antworte NUR mit den Zeilen – keine Einleitung, keine Erklärung, keine Tabelle, kein Markdown. Je Bild genau eine Zeile in diesem Format:',
     'Nummer|Heim|Gast|Uhr|Viertel|FoulsHeim|FoulsGast',
     'Beispiel: 3|47|52|7:15|2|3|4   oder in der letzten Minute: 4|60|58|55.2|4|5|2',
     'Schreib "-" für jeden Wert, den du nicht sicher erkennst oder der fehlt (Tafel aus, verdeckt, Ziffer dunkel). Lieber "-" als raten. Erfinde keine Werte.',
@@ -92,8 +92,11 @@ export function nachricht(bilder) {
 export function anfrage(bilder, opts = {}) {
   return {
     model: opts.modell || STANDARD_MODELL,
-    max_tokens: 40 + bilder.length * 24,
-    // kein `temperature`: neuere Modelle (Haiku 5.5) lehnen den Parameter ab (Fehler 400)
+    max_tokens: 200 + bilder.length * 30,
+    // Haiku 5.5 denkt sonst von selbst nach („adaptive thinking“): das kostet Token und frisst max_tokens auf,
+    // bevor die Antwort kommt (15.12.: alle Antworten leer). Ablesen braucht kein Nachdenken → aus.
+    // Kein `temperature`: Haiku 5.5 lehnt den Parameter ab (Fehler 400).
+    ...(opts.denken ? {} : { thinking: { type: 'disabled' } }),
     system: systemText(opts),
     messages: [{ role: 'user', content: nachricht(bilder) }],
   };
@@ -132,17 +135,42 @@ export function uhrRoh(s) {
   return null;
 }
 
+/** Eine Antwortzeile zerlegen → { nr (1-basiert oder null), werte: [6 Texte] } oder null. Verträgt viele Formen:
+ *  "3|47|52|7:15|2|3|4", "| 3 | 47 | 52 | 7:15 | 2 | 3 | 4 |" (Markdown-Tabelle), "Bild 3: 47|52|7:15|2|3|4",
+ *  "3. 47 | 52 | …", "**3**|…", "Bild 3 (Videozeit 12.50 s): 47|52|…", ohne Nummer "47|52|7:15|2|3|4". */
+export function zerlegeZeile(line) {
+  let l = String(line || '').replace(/[*`_]/g, '').trim();
+  if (!l.includes('|')) return null;
+  if (/^\|?\s*:?-{2,}/.test(l)) return null;                                  // Trennzeile einer Tabelle
+  l = l.replace(/^\|/, '').replace(/\|\s*$/, '').trim();                      // Rand-Striche einer Tabelle
+  let nr = null;
+  const lab = l.match(/^(?:bild|image|nr\.?|#)?\s*(\d{1,3})\s*(?:\([^)]*\))?\s*[:.)\-–]\s*(?=[^|]*\|)/i);
+  if (lab) { nr = +lab[1]; l = l.slice(lab[0].length); }
+  const p = l.split('|').map((x) => x.trim());
+  if (nr === null && p.length >= 7) {                                           // erste Spalte = Nummer
+    const m = p[0].match(/(\d{1,3})\s*(?:\(.*\))?$/) || p[0].match(/^(?:bild\s*)?(\d{1,3})/i);
+    if (!m) return null;
+    nr = +m[1]; p.shift();
+  }
+  if (p.length < 6) return null;
+  if (/heim|gast|uhr|viertel|home|away/i.test(p.slice(0, 3).join(' '))) return null;   // Kopfzeile
+  return { nr, werte: p.slice(0, 6) };
+}
+
 /**
  * Antwort-Text → je Bild { home, away, clock (Text der KI), clockRaw, period, foulsHome, foulsAway, zeile } (null = nicht gelesen).
- * Fehlt eine Zeile, ist der Eintrag null. Zeilen werden über die Nummer zugeordnet (Reihenfolge egal).
+ * Zeilen werden über die Nummer zugeordnet; Zeilen ohne Nummer der Reihe nach. Fehlt eine Zeile, ist der Eintrag null.
  */
 export function leseAntwort(text, n) {
   const out = new Array(n).fill(null);
+  let folge = 0;
   for (const line of String(text || '').split(/\r?\n/)) {
-    const p = line.replace(/^[\s*`-]+/, '').split('|').map((x) => x.trim());
-    if (p.length < 7) continue;
-    const i = parseInt(p[0].replace(/\D/g, ''), 10) - 1;
+    const z = zerlegeZeile(line);
+    if (!z) continue;
+    const i = z.nr !== null ? z.nr - 1 : folge;
+    folge = i + 1;
     if (!(i >= 0 && i < n) || out[i]) continue;
+    const p = ['', ...z.werte.map((x) => x.replace(/^[–—]$/, '-'))];
     const sek = uhrSek(p[3]);
     out[i] = {
       home: zahl(p[1], REGELN.punkteMax), away: zahl(p[2], REGELN.punkteMax),
