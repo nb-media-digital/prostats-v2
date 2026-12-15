@@ -94,7 +94,8 @@ export function scanPanel(ctx) {
   const probeEl = h('div', { class: 'stack' });
   const gapEl = h('div');
   const beginLine = h('div', { class: 'small muted' },
-    sb?.t != null ? `Spielbeginn bei ${fmtTime(sb.t)} (Uhr läuft von ${mmss(sb.len || 600)} an, Stand 0:0) – „Von“ steht kurz davor, Aufwärmen wird übersprungen.`
+    sb?.t != null && sb.sprungball ? `Sprungball bei ${fmtTime(sb.t)} markiert – der Scan beginnt kurz davor, das Aufwärmen wird übersprungen.`
+      : sb?.t != null ? `Spielbeginn bei ${fmtTime(sb.t)} (Uhr läuft von ${mmss(sb.len || 600)} an, Stand 0:0) – „Von“ steht kurz davor, Aufwärmen wird übersprungen.`
       : sb?.gesucht ? 'Spielbeginn nicht gefunden – „Von“ bitte selbst auf den Sprungball setzen.' : 'Spielbeginn noch nicht gesucht (Reiter „Anzeigetafel“ → „Alles prüfen“).');
   const probeBtn = h('button', { class: 'btn', onClick: () => probeOnly() }, '60-s-Probe');
 
@@ -124,7 +125,9 @@ export function scanPanel(ctx) {
   const el = h('div', { class: 'panel' },
     h('h2', {}, 'Video scannen'),
     h('p', { class: 'hint' }, 'Hier wird die Anzeigetafel im ganzen Video abgelesen. Daraus entstehen Spielstand-Verlauf, Uhr, Viertel und Teamfouls – die Grundlage für Körbe und Highlights.'),
-    h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Von'), fromInput, h('span', { class: 'small muted' }, 'bis'), toInput),
+    h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Von'), fromInput, h('span', { class: 'small muted' }, 'bis'), toInput,
+      h('button', { class: 'btn sm', title: 'Video an den Sprungball spulen, dann klicken', onClick: () => sprungball() }, '🏀 Sprungball ist jetzt'),
+      Number.isFinite(sb?.t) ? h('button', { class: 'btn sm ghost', onClick: () => { ctx.video.pause(); ctx.seek(sb.t); } }, 'Hin') : null),
     beginLine,
     gateEl,
     ki.el,
@@ -153,6 +156,19 @@ export function scanPanel(ctx) {
         h('p', { class: 'hint small' }, 'Zum Verbessern der Tafel-Erkennung an echten Spielen: eine ZIP-Datei mit Ausschnitten der Anzeigetafel (2 Bilder pro Sekunde je Feld, nur die Tafel, keine Personen), den Feld-Boxen und – falls geladen – dem Spielbericht ohne Namen. Bereich: Von/Bis oben. Etwa 40 MB pro Stunde.'),
         h('div', { class: 'row' }, paketBtn, paketStop), paketStatus)),
     fixHost);
+
+  /** Sprungball an der aktuellen Videostelle markieren: Spielbeginn = jetzt, „Von“ 3 s davor. */
+  function sprungball() {
+    if (!ctx.url || !Number.isFinite(ctx.video?.currentTime)) return toast('Erst das Video laden und an den Sprungball spulen.', 'err');
+    const t = Math.round(ctx.video.currentTime * 10) / 10, von = Math.max(0, Math.round((t - 3) * 10) / 10);
+    const c = structuredClone(game.calibration || {});
+    c.spielbeginn = { ...(c.spielbeginn || {}), t, von, len: 600, auto: false, sicher: true, manuell: true, sprungball: true, gesucht: c.spielbeginn?.gesucht || new Date().toISOString() };
+    ctx.save({ calibration: c }, true);
+    fromInput.value = fmtTime(von);
+    clear(beginLine); beginLine.append(`Sprungball bei ${fmtTime(t)} markiert – der Scan beginnt bei ${fmtTime(von)}, das Aufwärmen wird übersprungen.`);
+    ki.renderCost();
+    toast(`Sprungball bei ${fmtTime(t)} – Scan ab ${fmtTime(von)}.`, 'ok');
+  }
 
   async function lernProtokoll() {
     if (!game.scan?.samples?.length) return toast('Erst scannen – dann gibt es ein Protokoll.', 'err');
