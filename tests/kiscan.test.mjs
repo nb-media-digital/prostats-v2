@@ -35,7 +35,7 @@ test('Prompt: Regeln, Lage der Felder, Bilder mit Videozeit', () => {
   const m = nachricht([{ t: 12.25, data: 'AAA' }, { t: 12.75, data: 'BBB' }]);
   assert.equal(m.length, 5); assert.match(m[0].text, /Bild 1 \(Videozeit 12.25 s\)/); assert.equal(m[1].source.data, 'AAA');
   const a = anfrage([{ t: 1, data: 'x' }]);
-  assert.equal(a.model, 'claude-haiku-5-5'); assert.equal(a.temperature, 0);
+  assert.equal(a.model, 'claude-haiku-5-5'); assert.equal('temperature' in a, false, 'Haiku 5.5 lehnt temperature ab');
 });
 
 test('Kosten: 2 Stunden, 2 Ablesungen pro Sekunde, Tafel 350×220 – unter 50 Cent', () => {
