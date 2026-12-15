@@ -932,3 +932,10 @@ td .gleich { color: var(--accent); } td .anders { color: var(--warn); }
   .tm-canvas { height: 46vh; min-height: 240px; }
   .tm-side { overflow: visible; }
 }
+
+/* KI-Scan (Reiter Scan) */
+.ki-card { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.ki-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.ki-cell { display: flex; flex-direction: column; gap: 4px; padding: 6px; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.ki-cell:hover { border-color: var(--accent); }
+.ki-cell img { width: 100%; height: auto; border-radius: 4px; background: #000; image-rendering: auto; }
