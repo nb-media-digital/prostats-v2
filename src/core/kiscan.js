@@ -73,7 +73,9 @@ export function systemText({ fields = null, box = null, viertelSek = REGELN.vier
     'Antworte NUR mit den Zeilen – keine Einleitung, keine Erklärung, keine Tabelle, kein Markdown. Je Bild genau eine Zeile in diesem Format:',
     'Nummer|Heim|Gast|Uhr|Viertel|FoulsHeim|FoulsGast',
     'Beispiel: 3|47|52|7:15|2|3|4   oder in der letzten Minute: 4|60|58|55.2|4|5|2',
-    'Schreib "-" für jeden Wert, den du nicht sicher erkennst oder der fehlt (Tafel aus, verdeckt, Ziffer dunkel). Lieber "-" als raten. Erfinde keine Werte.',
+    'Die LED-Tafel flackert im Video: einzelne Ziffern oder Segmente sind oft dunkel. Punkte haben zwei Ziffernplätze (Zehner links, Einer rechts), die Uhr hat Minuten:Sekunden.',
+    'Ist an einem Platz eine Ziffer zu erwarten, aber sie ist dunkel oder unklar, schreib dort "?" – z. B. "3?" (Einer dunkel), "?1" (Zehner dunkel), "?:45", "6:?3". Schreib NICHT einfach die eine sichtbare Ziffer allein, wenn daneben eine dunkle Ziffer stehen müsste.',
+    'Schreib "-" nur, wenn ein ganzer Wert nicht zu erkennen ist (Tafel aus, verdeckt). Erfinde keine Ziffern.',
   ].join('\n');
 }
 
@@ -104,6 +106,8 @@ export function anfrage(bilder, opts = {}) {
 
 // ---------------------------------------------------------------- Antwort lesen
 
+/** Ziffern-Text mit „?“ für dunkle Stellen ("3?", "?1", "47") oder null. */
+const ziffern = (s, len = 3) => { const v = String(s ?? '').trim(); return new RegExp(`^[\\d?]{1,${len}}$`).test(v) && /\d/.test(v) ? v : null; };
 const zahl = (s, max) => {
   const v = String(s ?? '').trim();
   if (!/^\d{1,3}$/.test(v)) return null;
@@ -126,14 +130,17 @@ export function uhrSek(s, max = REGELN.viertelSek) {
 /** Uhr-Text der KI → Rohtext wie beim Scan (4 Ziffernplätze): "7:15" → "x715", "10:00" → "1000", "55.2" → "552x". */
 export function uhrRoh(s) {
   const v = String(s ?? '').trim().replace(',', '.');
-  let m = v.match(/^(\d{1,2}):(\d{2})$/);
+  if (!/\d/.test(v)) return null;
+  let m = v.match(/^([\d?]{1,2}):([\d?]{2})$/);
   if (m) return `${m[1]}${m[2]}`.padStart(4, 'x');
-  m = v.match(/^(\d{1,2})\.(\d)$/);
+  m = v.match(/^([\d?]{1,2})\.([\d?])$/);
   if (m) return `${m[1]}${m[2]}`.padStart(3, 'x') + 'x';
-  m = v.match(/^(\d{1,2})$/);
+  m = v.match(/^([\d?]{1,2})$/);
   if (m) return `${m[1]}`.padStart(2, 'x') + 'xx';
   return null;
 }
+/** Uhr-Text gültig? Mit „?“ reicht die Form, ohne muss die Zeit passen (≤ 10:00). */
+const uhrOk = (s) => (String(s ?? '').includes('?') ? uhrRoh(s) !== null : uhrSek(s) !== null);
 
 /** Eine Antwortzeile zerlegen → { nr (1-basiert oder null), werte: [6 Texte] } oder null. Verträgt viele Formen:
  *  "3|47|52|7:15|2|3|4", "| 3 | 47 | 52 | 7:15 | 2 | 3 | 4 |" (Markdown-Tabelle), "Bild 3: 47|52|7:15|2|3|4",
@@ -171,10 +178,11 @@ export function leseAntwort(text, n) {
     folge = i + 1;
     if (!(i >= 0 && i < n) || out[i]) continue;
     const p = ['', ...z.werte.map((x) => x.replace(/^[–—]$/, '-'))];
-    const sek = uhrSek(p[3]);
+    const ok = uhrOk(p[3]);
     out[i] = {
       home: zahl(p[1], REGELN.punkteMax), away: zahl(p[2], REGELN.punkteMax),
-      clock: sek !== null ? p[3] : null, clockRaw: sek !== null ? uhrRoh(p[3]) : null,
+      homeTxt: ziffern(p[1]), awayTxt: ziffern(p[2]),
+      clock: ok ? p[3] : null, clockRaw: ok ? uhrRoh(p[3]) : null,
       period: (() => { const v = zahl(p[4], 9); return v >= 1 && v <= REGELN.viertel ? v : null; })(),
       foulsHome: (() => { const v = zahl(p[5], 9); return v !== null && v <= REGELN.foulsMax ? v : null; })(),
       foulsAway: (() => { const v = zahl(p[6], 9); return v !== null && v <= REGELN.foulsMax ? v : null; })(),
@@ -187,9 +195,20 @@ export function leseAntwort(text, n) {
 // ---------------------------------------------------------------- Ablesung → Scan-Zeile
 
 /** Wahrscheinlichkeiten je Ziffernplatz für einen Text mit fester Platzzahl ("x47"): gelesene Ziffer sehr wahrscheinlich. */
-function probsFor(text, sicher = 0.9) {
+/**
+ * Wahrscheinlichkeiten je Ziffernplatz. Ziffer → sicher; „?“ (dunkel, aber da) → irgendeine Ziffer;
+ * führende Leerstellen (aufgefüllt) → nur schwach leer, weil bei flackernden LEDs oft die Zehner fehlen.
+ */
+function probsFor(text, sicher = 0.9, { leerSchwach = true } = {}) {
   const rest = (1 - sicher) / 10;
-  return [...text].map((ch) => { const i = ch === 'x' ? 10 : +ch; return Array.from({ length: 11 }, (_, k) => (k === i ? sicher : rest)); });
+  let fuehrend = true;
+  return [...text].map((ch) => {
+    if (ch !== 'x') fuehrend = false;
+    if (ch === '?') return Array.from({ length: 11 }, (_, k) => (k === 10 ? 0.01 : 0.099));
+    if (ch === 'x' && fuehrend && leerSchwach) return Array.from({ length: 11 }, (_, k) => (k === 10 ? 0.55 : 0.045));
+    const i = ch === 'x' ? 10 : +ch;
+    return Array.from({ length: 11 }, (_, k) => (k === i ? sicher : rest));
+  });
 }
 const pad = (v, n) => String(v).padStart(n, 'x');
 
@@ -201,8 +220,11 @@ const pad = (v, n) => String(v).padStart(n, 'x');
 export function zeileAus(t, r) {
   if (!r) return [t, null, null, null, null, { k: '-' }];
   const P = { k: r.zeile };
-  if (r.home !== null) P.h = encodeProbs(probsFor(pad(r.home, 3)));
-  if (r.away !== null) P.a = encodeProbs(probsFor(pad(r.away, 3)));
+  // eine einzelne gelesene Ziffer ist bei Punkten unsicherer (vielleicht fehlt eine dunkle Ziffer daneben)
+  const punkte = (txt) => encodeProbs(probsFor(pad(txt, 3), txt.length === 1 ? 0.7 : 0.88));
+  const hT = r.homeTxt ?? (r.home !== null ? String(r.home) : null), aT = r.awayTxt ?? (r.away !== null ? String(r.away) : null);
+  if (hT) P.h = punkte(hT);
+  if (aT) P.a = punkte(aT);
   if (r.clockRaw) P.c = encodeProbs(probsFor(r.clockRaw, 0.85));
   if (r.period !== null) P.p = encodeProbs(probsFor(String(r.period)));
   if (r.foulsHome !== null) P.fh = encodeProbs(probsFor(String(r.foulsHome), 0.85));

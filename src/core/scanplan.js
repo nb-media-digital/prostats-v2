@@ -157,7 +157,9 @@ export const MEHRBILD = 3;
  * (innerhalb derselben Bildgruppe) und die Feed-Liste so erweitern, dass sie dekodiert werden.
  * Rückgabe { feed, want, n, burst: Map(µs eines Bilds → { key: µs des Ankers, last }) } (burst = null bei n ≤ 1).
  */
-export function burstPlan(s, plan, n = MEHRBILD) {
+export function burstPlan(s, plan, n = MEHRBILD, spanS = 0) {
+  // spanS > 0: die n Bilder einer Stelle nicht direkt hintereinander, sondern über spanS Sekunden verteilt
+  // (gegen langsames LED-Flackern, bei dem ganze Ziffern über mehrere Bilder dunkel bleiben).
   if (n <= 1 || !plan.want.size) return { ...plan, burst: null };
   const G = gops(s);
   const gOf = new Int32Array(s.count);
@@ -172,10 +174,20 @@ export function burstPlan(s, plan, n = MEHRBILD) {
     const i = idxOf.get(u);
     if (i === undefined) continue;
     const list = [i];
-    for (let k = posOf[i] + 1; list.length < n && k < order.length; k++) {
-      const j = order[k];
-      if (gOf[j] !== gOf[i] || plan.want.has(usOf(s.time[j])) || burst.has(usOf(s.time[j]))) break;
-      list.push(j);
+    if (spanS > 0) {
+      for (let q = 1, k = posOf[i]; q < n; q++) {
+        const ziel = s.time[i] + (q * spanS) / (n - 1);
+        while (k + 1 < order.length && s.time[order[k + 1]] <= ziel) k++;
+        const j = order[k];
+        if (j === list.at(-1) || plan.want.has(usOf(s.time[j])) || burst.has(usOf(s.time[j]))) continue;
+        list.push(j);
+      }
+    } else {
+      for (let k = posOf[i] + 1; list.length < n && k < order.length; k++) {
+        const j = order[k];
+        if (gOf[j] !== gOf[i] || plan.want.has(usOf(s.time[j])) || burst.has(usOf(s.time[j]))) break;
+        list.push(j);
+      }
     }
     list.forEach((j, q) => {
       burst.set(usOf(s.time[j]), { key: u, last: q === list.length - 1 });
