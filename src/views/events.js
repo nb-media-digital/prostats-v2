@@ -1,5 +1,5 @@
 // Schritt 4: Koerbe aus Video und Bericht zusammenfuehren, durchklicken, korrigieren, exportieren.
-import { h, clear, toast, fmtTime, download } from '../ui/dom.js';
+import { h, clear, toast, fmtTime, download, videoHinweis, VIDEO_HINWEIS } from '../ui/dom.js';
 import { csvCell } from '../ui/dom.js';
 import { scoreChanges, smoothSamples } from '../core/timeline.js';
 import { correctionCard, exportTraining } from './correct.js';
@@ -169,7 +169,7 @@ export function eventsPanel(ctx) {
     const preview = h('button', { class: 'btn', disabled: !clips.length || !ctx.url, onClick: () => ctx.playList(clips.map((c) => ({ from: c.from, to: c.to }))) }, '▶ Vorschau');
     stop.onclick = () => { tapeStop = true; info.textContent = 'Breche ab …'; };
     go.onclick = async () => {
-      if (taping) return;
+      if (taping || !videoHinweis()) return;
       taping = true; tapeStop = false; go.disabled = true; stop.style.display = '';
       try {
         ctx.video.pause();
@@ -184,6 +184,7 @@ export function eventsPanel(ctx) {
     tapeHost.append(h('div', { class: 'card stack', style: { background: 'var(--panel2)' } },
       h('h3', { style: { margin: 0 } }, 'Highlight-Tape'),
       h('p', { class: 'hint small', style: { margin: 0 } }, `Alle Körbe aus der Liste oben (${was}) hintereinander als ein Video. Eingeblendet: wer getroffen hat, wie viele Punkte, Stand danach, Viertel und Uhr. ${rows.length} Körbe · ${fmtTime(len)} lang – die Aufnahme dauert so lange wie das Tape. Mit den Filtern oben machst du ein Tape für ein Team oder einen Spieler.`),
+      h('p', { class: 'small dim', style: { margin: 0 } }, VIDEO_HINWEIS),
       h('div', { class: 'row' }, go, preview, stop), prog, info));
   }
 

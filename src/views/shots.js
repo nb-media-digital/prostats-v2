@@ -5,7 +5,7 @@
 //  Nichts wird hochgeladen; gespeichert werden nur die Würfe (calibration.wurf).
 //  Die KI schlägt vor, du bestätigst: jeder Wurf lässt sich umdrehen oder löschen, ✓/✗ geht immer von Hand.
 import * as store from '../store.js';
-import { h, clear, toast, fmtTime, download, csvCell } from '../ui/dom.js';
+import { h, clear, toast, fmtTime, download, csvCell, videoHinweis, VIDEO_HINWEIS } from '../ui/dom.js';
 import { fileCache } from '../core/files.js';
 import { loadVision } from '../core/vision.js';
 import { ShotTracker, pickBall, summarize, POSE as POSE_I } from '../core/shotlogic.js';
@@ -699,10 +699,11 @@ export async function renderShots(root, id) {
       h('h2', {}, 'Aufnahme fertig'),
       h('p', { class: 'muted' }, `${fmtTime(dur)} · ${(file.size / 1e6).toFixed(1)} MB · mit Skelett, Ballbahn und Zähler`),
       h('p', { class: 'small dim' }, 'Das Video liegt nur auf diesem Gerät. Sichere es jetzt – nach dem Schließen der Seite ist es weg.'),
+      h('p', { class: 'small dim' }, VIDEO_HINWEIS),
       navigator.canShare?.({ files: [file] })
-        ? h('button', { class: 'btn primary', onClick: async () => { try { await navigator.share({ files: [file], title: name }); } catch { /* abgebrochen */ } } }, 'In Fotos / Dateien sichern')
+        ? h('button', { class: 'btn primary', onClick: async () => { if (!videoHinweis()) return; try { await navigator.share({ files: [file], title: name }); } catch { /* abgebrochen */ } } }, 'In Fotos / Dateien sichern')
         : null,
-      h('button', { class: 'btn', onClick: () => { const a = h('a', { href: URL.createObjectURL(file), download: name }); document.body.append(a); a.click(); a.remove(); } }, 'Herunterladen'),
+      h('button', { class: 'btn', onClick: () => { if (!videoHinweis()) return; const a = h('a', { href: URL.createObjectURL(file), download: name }); document.body.append(a); a.click(); a.remove(); } }, 'Herunterladen'),
       h('button', { class: 'btn ghost', onClick: closeSheet }, 'Weiter werfen')));
   }
 

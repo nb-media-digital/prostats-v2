@@ -4,7 +4,7 @@
 //  Modus "video":  fertiges Video abspielen und Punkte/Fouls selbst antippen (mit Videozeit).
 // Alles wird mit Videozeit protokolliert -> Körbe, Highlights und Auswertung in der Spielansicht.
 import * as store from '../store.js';
-import { h, clear, toast, fmtTime, icon, csvCell } from '../ui/dom.js';
+import { h, clear, toast, fmtTime, icon, csvCell, videoHinweis, VIDEO_HINWEIS } from '../ui/dom.js';
 import { LiveGame, DEFAULT_SETTINGS, STAT_KINDS, clockText, periodLabel, periodSeconds } from '../core/livestate.js';
 import { boxScore, fmtMin } from '../core/boxscore.js';
 import { courtPicker } from './court.js';
@@ -285,10 +285,11 @@ export async function renderLive(root, id, mode = 'kamera') {
       h('h2', {}, 'Aufnahme fertig'),
       h('p', { class: 'muted' }, `${fmtTime(dur)} · ${(file.size / 1e6).toFixed(1)} MB · ${lg.events().filter((e) => e.t !== null).length} Körbe mit Videozeit`),
       h('p', { class: 'small dim' }, 'Das Video liegt nur auf diesem Gerät. Sichere es jetzt – nach dem Schließen der Seite ist es weg.'),
+      h('p', { class: 'small dim' }, VIDEO_HINWEIS),
       navigator.canShare?.({ files: [file] })
-        ? h('button', { class: 'btn primary', onClick: async () => { try { await navigator.share({ files: [file], title: name }); } catch { /* abgebrochen */ } } }, 'In Fotos / Dateien sichern')
+        ? h('button', { class: 'btn primary', onClick: async () => { if (!videoHinweis()) return; try { await navigator.share({ files: [file], title: name }); } catch { /* abgebrochen */ } } }, 'In Fotos / Dateien sichern')
         : null,
-      h('button', { class: 'btn', onClick: () => { const a = h('a', { href: URL.createObjectURL(file), download: name }); document.body.append(a); a.click(); a.remove(); } }, 'Herunterladen'),
+      h('button', { class: 'btn', onClick: () => { if (!videoHinweis()) return; const a = h('a', { href: URL.createObjectURL(file), download: name }); document.body.append(a); a.click(); a.remove(); } }, 'Herunterladen'),
       h('a', { class: 'btn', href: `#/spiel/${game.id}` }, 'Zur Auswertung (Körbe, Highlights)'),
       h('button', { class: 'btn ghost', onClick: closeSheet }, 'Weiter zählen')));
   }
