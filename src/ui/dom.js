@@ -48,6 +48,13 @@ export function parseTime(str) {
   return parts.reduce((a, b) => a * 60 + b, 0);
 }
 
+/**
+ * Hinweis vor jedem Teilen/Export eines Videos (Leitplanke: Videos mit Minderjährigen bleiben auf dem Gerät).
+ * Rückgabe true = weiter, false = abgebrochen.
+ */
+export const VIDEO_HINWEIS = 'Hinweis: Dieses Video kann Minderjährige zeigen. Teile es nur, wenn alle Gezeigten einverstanden sind – bei Minderjährigen die Eltern. Speichern nur auf eigenen Geräten.';
+export function videoHinweis() { return window.confirm(`${VIDEO_HINWEIS}\n\nWeiter?`); }
+
 export function download(name, content, type = 'application/json') {
   const url = URL.createObjectURL(new Blob([content], { type }));
   const a = h('a', { href: url, download: name });
