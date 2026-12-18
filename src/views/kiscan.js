@@ -9,7 +9,7 @@ import {
   kostenSchaetzung, kostenAus, kiZeiten, anfrage, leseAntwort, zeileAus, MODELLE, STANDARD_MODELL, API_URL,
   BILDER_JE_ANFRAGE, ZIEL_HOEHE,
 } from '../core/kiscan.js';
-import { grabBursts } from './burst.js';
+import { grabKI } from './burst.js';
 
 const KEY = 'ps2:ki-key';
 const STUECK_S = 30;          // so viele Sekunden Video werden auf einmal geholt (wenig Speicher)
@@ -33,6 +33,15 @@ export function tafelBox(calib, i = -1) {
   const px = (x1 - x0) * 0.12 + 0.004, py = (y1 - y0) * 0.15 + 0.004;
   x0 = Math.max(0, x0 - px); y0 = Math.max(0, y0 - py); x1 = Math.min(1, x1 + px); y1 = Math.min(1, y1 + py);
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/** Lage der Uhr im Tafel-Ausschnitt (0..1), mit etwas Rand – dort kommt die kurze Zusammenfassung hin. */
+export function uhrIn(fields, box) {
+  const f = fields?.clock;
+  if (!f || !box?.w) return null;
+  const px = f.w * 0.08, py = f.h * 0.15;
+  const x = (f.x - px - box.x) / box.w, y = (f.y - py - box.y) / box.h, w = (f.w + 2 * px) / box.w, hh = (f.h + 2 * py) / box.h;
+  return { x: Math.max(0, x), y: Math.max(0, y), w: Math.min(1, w), h: Math.min(1, hh) };
 }
 
 /** Größe eines Ausschnitts in Bildpunkten, wie er an die KI geht (Höhe ZIEL_HOEHE). */
@@ -201,10 +210,9 @@ export function kiScanCard(ctx, { range, onDone = () => {} } = {}) {
   let probe = null;
   async function holen(stueck, onProgress = () => {}) {
     if (!probe) probe = await probeVideo(ctx.file).catch(() => ({ ok: false }));
-    // je Ablesung 8 Bilder über fast die ganze Zeit bis zur nächsten Ablesung verteilt (hellster Wert je Bildpunkt):
-    // Niclas' Tafel flackert so langsam, dass bei 3 Bildern direkt hintereinander ganze Ziffern dunkel blieben (Lern-Protokoll 15.12.)
-    const jeSek = stueck.jeSek || Number(rateSel.value) || 2;
-    return grabBursts(ctx, stueck.times, { n: 8, spanS: Math.min(0.9, 0.9 / jeSek), rect: stueck.box, maxW: 640, maxH: ZIEL_HOEHE, minH: ZIEL_HOEHE, probe, onProgress, shouldStop: () => stopFlag });
+    // Punkte/Viertel/Fouls: 16 Bilder über 3 s zusammengefasst (Niclas' Tafel flackert so langsam, dass ganze Ziffern
+    // auch über 0,2 s dunkel bleiben – Lern-Protokolle 15.12.); die Uhr nur über 0,3 s (sie ändert sich jede Sekunde).
+    return grabKI(ctx, stueck.times, { rect: stueck.box, uhr: uhrIn(stueck.fields, stueck.box), maxW: 640, maxH: ZIEL_HOEHE, minH: ZIEL_HOEHE, probe, onProgress, shouldStop: () => stopFlag });
   }
   /** Bilder [{ t, img }] lesen lassen → { zeilen: [sample], tokIn, tokOut, anfragen, fehler, roh: [{ t, zeile }] } */
   async function lesen(bilder, stueck, onWait) {

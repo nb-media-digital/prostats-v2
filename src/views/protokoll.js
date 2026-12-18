@@ -9,8 +9,8 @@ import { fieldSets, setIndexAt } from '../core/tafel.js';
 import { zipParts } from '../core/zip.js';
 import { APP_VERSION } from '../version.js';
 import { fmtTime } from '../ui/dom.js';
-import { grabBursts } from './burst.js';
-import { tafelBox } from './kiscan.js';
+import { grabKI } from './burst.js';
+import { tafelBox, uhrIn } from './kiscan.js';
 
 const mmss = (t) => fmtTime(t).replace(/:/g, 'm') + 's';
 const lesbar = (txt) => (txt ? String(txt).replace(/x/g, '') : null);
@@ -36,7 +36,7 @@ export async function baueProtokoll(ctx, { max = 60, onProgress = () => {} } = {
   for (const [si, idx] of grp) {
     const box = tafelBox(game.calibration, sets[si].i);
     if (!box) continue;
-    const res = await grabBursts(ctx, idx.map((i) => stellen[i].t), { rect: box, maxW: 900, maxH: 300, minH: 220,
+    const res = await grabKI(ctx, idx.map((i) => stellen[i].t), { rect: box, uhr: uhrIn(sets[si].fields, box), maxW: 640, maxH: 220, minH: 220,
       onProgress: (p) => onProgress(`Hole Bilder der Tafel … ${Math.round(((n + p * idx.length) / stellen.length) * 100)} %`) });
     for (let k = 0; k < idx.length; k++) {
       const img = res[k]?.img;
@@ -79,12 +79,23 @@ export async function baueProtokoll(ctx, { max = 60, onProgress = () => {} } = {
     '',
     'Was ist drin?',
     '- protokoll.json: je Stelle Videozeit, warum sie knifflig war, was gelesen wurde und was der Verlauf daraus gemacht hat.',
-    '- bilder/: der Ausschnitt der Anzeigetafel an jeder Stelle (3 Bilder zusammengefasst, wie beim Scan).',
+    '- bilder/: der Ausschnitt der Anzeigetafel an jeder Stelle (so zusammengefasst wie beim KI-Scan).',
+    '- ablesungen.csv: alle Ablesungen des Scans (Videozeit;Werte) – zum Nachrechnen ohne neuen Scan.',
+    '- spielbericht_ohne_namen.json: Körbe laut Spielbericht (Viertel, Minute, Punkte, Stand), ohne Spielernamen.',
     '',
     'Wozu? Lade die ZIP-Datei im Chat hoch. Daraus wird die Erkennung (Prompt, Regeln, Ziffern-Netz) verbessert.',
     'Es sind nur Ausschnitte der Tafel enthalten – keine Personen und keine Namen.',
   ].join('\n');
-  files.unshift({ name: 'LIESMICH.txt', data: liesmich }, { name: 'protokoll.json', data: JSON.stringify(protokoll, null, 2) });
+  // Alle Ablesungen (je Zeile: Videozeit;Rohzeile der KI bzw. Werte des Netzes) – damit lässt sich der Verlauf
+  // später ohne neuen Scan nachrechnen. Und der Spielbericht ohne Namen (nur Viertel, Minute, Punkte, Stand).
+  const roh = s.samples.map((x) => `${x[0]};${x[5]?.k ?? [x[1], x[2], x[3], x[4]].map((v) => v ?? '').join('|')}`).join('\n');
+  const bericht = game.report?.teams ? {
+    tausch: !!game.report_swap,
+    teams: Object.fromEntries(['A', 'B'].map((k) => [k, { endstand: game.report.teams[k].endstand ?? null,
+      koerbe: (game.report.teams[k].events || []).map((e) => ({ viertel: e.viertel, minute: e.minute, sec: e.sec ?? null, punkte: e.pts, stand: e.stand, daneben: !!e.missed })) }])),
+  } : null;
+  files.unshift({ name: 'LIESMICH.txt', data: liesmich }, { name: 'protokoll.json', data: JSON.stringify(protokoll, null, 2) },
+    { name: 'ablesungen.csv', data: `videozeit;ablesung\n${roh}` }, ...(bericht ? [{ name: 'spielbericht_ohne_namen.json', data: JSON.stringify(bericht) }] : []));
   const blob = new Blob(zipParts(files), { type: 'application/zip' });
   const name = `prostats-lernprotokoll-${game.datum || 'spiel'}-${new Date().toISOString().slice(0, 10)}.zip`.replace(/[^\w.-]+/g, '_');
   return { blob, name, stellen: stellen.length, mb: Math.round((blob.size / 1e6) * 10) / 10 };
