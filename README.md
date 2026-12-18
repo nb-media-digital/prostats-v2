@@ -31,6 +31,8 @@ Drei Grundsätze gelten für jede Funktion:
 
 ## 1. Was die App heute kann – mit Reifegrad
 
+Alle Ideen mit Stand und Plan (A Tafel/Bericht, B Ansehen/Zeigen, C Wurftraining, Später, Leitplanken): **[IDEEN.md](IDEEN.md)**.
+
 **Legende:** ✅ fertig und mit echten Daten geprüft · 🟡 fertig, aber nur mit künstlichen Daten oder kurz im Browser geprüft – braucht einen Praxistest · 🧪 Grundgerüst / experimentell · ⏳ geplant
 
 | Bereich | Was es macht | Reifegrad | Woran geprüft |

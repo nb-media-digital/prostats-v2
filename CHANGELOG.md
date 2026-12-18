@@ -2,6 +2,12 @@
 
 Neueste oben. Format: Datum – Version – was sich für Niclas ändert.
 
+## 2026-12-18 (1) – Ideen-Check (IDEEN.md) + Hinweis zu Minderjährigen vor Video-Export · App-Version `2026-12-18.1`
+- Neue Datei `IDEEN.md`: alle 34 Ideen und 6 Leitplanken mit Stand (✅/🟡/🧪/❌), Fundstelle im Code und Plan (A, B, C, Später). Ergebnis bei den 34 Ideen: 0 ✅, 13 🟡, 12 🧪, 9 ❌. Regel in CLAUDE.md: am Ende jeder Runde aktualisieren. README verlinkt die Datei.
+- Leitplanke 35 behoben: Vor jedem Teilen/Herunterladen eines Videos (Live-Aufnahme, Wurftraining-Aufnahme, Highlight-Tape) fragt die App mit einem Hinweis zu Minderjährigen (`videoHinweis()` in `src/ui/dom.js`), der Text steht auch im Fenster/der Karte.
+- Gemeldet, nicht geändert: In alten Commits stehen noch echte Spielernamen (2 Dateien, im aktuellen Stand nicht mehr).
+- Keine neuen Funktionen. Version 15.7 (KI-Bildholer gegen Flackern) ist weiterhin nicht live.
+
 ## 2026-12-15 (6) – Knopf „🏀 Sprungball ist jetzt“ · App-Version `2026-12-15.6`
 - Reiter Scan, neben „Von/bis“: Video an den Sprungball spulen, Knopf drücken → Spielbeginn = diese Stelle, „Von“ 3 s davor. Wird gespeichert (`calibration.spielbeginn` mit `sprungball: true`) und vom Verlauf als Spielbeginn genutzt (davor zählt nichts). „Hin“ springt zurück zur markierten Stelle. Anlass: Niclas' Spiel 05.12. – automatische Spielbeginn-Suche fand nichts, das Aufwärmen lieferte falsche frühe Stände.
 
