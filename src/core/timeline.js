@@ -104,7 +104,7 @@ function bestValue(P) {
 // zählen nicht (path dort null = "vor dem ersten bestätigten Stand").
 const L0_PEN = 0.3, L0_DOWN = 4, L0_ENTER = 1;
 
-export function decodeScore(samples, key, { allowed = null, expect = null, trust = null, noDown = true, beginn = null, frei = null, layer1From = null } = {}) {
+export function decodeScore(samples, key, { allowed = null, expect = null, pbpW = 1, trust = null, noDown = true, beginn = null, frei = null, layer1From = null } = {}) {
   const k = IDX[key], T = samples.length;
   if (!T) return { start: null, changes: [], path: [], blocked: [], confirmedAt: null };
   const PP = samples.map((s) => probsOf(s, key)), AA = samples.map((s) => anchorOf(s, key)), QQ = samples.map((s) => secondOf(s, key));
@@ -140,7 +140,7 @@ export function decodeScore(samples, key, { allowed = null, expect = null, trust
     const e = expect?.[t];
     if (!e) return 0;
     const dist = v < e[0] ? e[0] - v : v > e[1] ? v - e[1] : 0;
-    return dist ? Math.min(5, 2.2 + 0.4 * dist) : 0;
+    return dist ? pbpW * Math.min(5, 2.2 + 0.4 * dist) : 0;
   };
   const obsCost = (t, j) => {
     const A = AA[t];
@@ -265,11 +265,14 @@ function decodeBoth(samples, opts, exH, exA) {
   let beginn = Number.isFinite(opts.beginn) ? opts.beginn : null;
   if (beginn === null && opts.autoBeginn !== false && samples.length) { const g = findGameStart(rowsFromSamples(samples)); if (g) beginn = g.t; }
   const frei = beginn !== null ? beginn + 30 : (samples[0]?.[0] ?? 0) + 90;
+  // Play-by-Play-Erwartung je Ablesung: bei vielen Ablesungen pro Sekunde (KI-Scan 4/s) entsprechend schwächer,
+  // sonst zieht eine falsch gelesene Uhr/Viertel den Stand hin und her (Spiel 05.12.: 60 Rücksprünge je Team)
+  const pbpW = Math.min(1, Math.max(0.2, opts.schritt || 1));
   // noDown: true (keine Korrekturen) oder je Team ein Array { home, away }
   let l1 = { home: null, away: null };
   const run = (trustH, trustA, noDown) => ({
-    home: decodeScore(samples, 'home', { allowed: opts.allowedHome, expect: exH, trust: trustH, noDown: noDown === true ? true : noDown.home, beginn, frei, layer1From: l1.home }),
-    away: decodeScore(samples, 'away', { allowed: opts.allowedAway, expect: exA, trust: trustA, noDown: noDown === true ? true : noDown.away, beginn, frei, layer1From: l1.away }),
+    home: decodeScore(samples, 'home', { allowed: opts.allowedHome, expect: exH, pbpW, trust: trustH, noDown: noDown === true ? true : noDown.home, beginn, frei, layer1From: l1.home }),
+    away: decodeScore(samples, 'away', { allowed: opts.allowedAway, expect: exA, pbpW, trust: trustA, noDown: noDown === true ? true : noDown.away, beginn, frei, layer1From: l1.away }),
   });
   // 1. Durchgang ohne Korrekturen: findet unlesbare Bilder
   const first = run(null, null, true);
