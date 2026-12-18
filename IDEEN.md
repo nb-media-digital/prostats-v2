@@ -7,14 +7,14 @@ Stand: 18.12.2026, App-Version `2026-12-15.6` (live). Wird am Ende jeder Runde a
 
 Belege: Datei/Funktion im Code, sonst README-Zeile. „Echte Daten“ heißt: an einem echten Hallenvideo oder echten Bericht geprüft, nicht an künstlichen Testdaten.
 
-Noch nicht live: Version `2026-12-15.7` (Bildholer `grabKI` mit 3-s-Fenster gegen Flackern, gedämpfte Play-by-Play-Erwartung, Protokoll mit allen Ablesungen) ist fertig, aber nicht hochgeladen – siehe HANDOFF. Die Bewertung unten gilt für den Live-Stand.
+Stand 18.12. (2): Version `2026-12-18.2` ist live (Bildholer `grabKI` mit 3-s-Fenster gegen Flackern, gedämpfte Play-by-Play-Erwartung, Protokoll mit allen Ablesungen). Am echten Spiel noch nicht neu gescannt.
 
 ## A – Tafel und Spielbericht
 
 | Nr | Idee | Stand | Wo im Code (Datei/Funktion) | Geplant in |
 |---|---|---|---|---|
 | 1 | Tafel lesen: Punkte, Uhr, Viertel, Teamfouls – vollautomatisch | 🟡 | `views/tafelmenu.js` (Automatisch erkennen), `core/led.js` `findBoard`/`autoAssign`, `views/scanfast.js`, `views/kiscan.js` `kiScanCard`. Am echten Clip 26.11. gut (Heim 100 %, Uhr 97 %), an ganzen echten Spielen (08.12., 05.12.) noch falsch | A |
-| 2 | Robust gegen LED-Flackern und fehlende Ziffern | 🟡 | `core/led.js` `mergeMax`, `core/scanplan.js` `burstPlan(…, spanS)`, `core/kiscan.js` `probsFor` („?“, schwache führende Leerstellen). Simulation ≥ 98 %; echtes Spiel 05.12.: Ziffern trotzdem oft dunkel (Lern-Protokolle 15.12.) | A |
+| 2 | Robust gegen LED-Flackern und fehlende Ziffern | 🟡 | `core/led.js` `mergeMax`, `core/scanplan.js` `burstPlan(…, spanS)`, `core/kiscan.js` `probsFor` („?“, schwache führende Leerstellen), seit 18.2 `views/burst.js` `grabKI` (Punkte/Viertel/Fouls über 3 s, Uhr über 0,3 s). Simulation: Punkte ganz lesbar 42 % → 67–70 %; echtes Spiel 05.12. mit altem Holer: Ziffern oft dunkel; neuer Scan steht aus | A |
 | 3 | Eigenes Ziffern-Netz, lernt aus Korrekturen weiter (pro Halle) | 🟡 | `core/net.js` `teachSlots`, `core/model.js`, `views/correct.js` `correctionCard`, `views/tafelcheck.js` `teachField`; pro Halle über `store.js` `savePreset` (`hall_presets`). Lernt per gespeicherten Beispielen je Feld, das Netz selbst wird nicht neu trainiert. Validierung 98,3 % (README Tabelle „Ziffern-Netz“), echte Tafel: 3/4 Ausschnitte (`tests/real.test.mjs`) | A |
 | 4 | Bei Unsicherheit fragen statt raten (Frageliste mit Clip) | 🧪 | `views/pruefung.js` Schnellprüfung (unsichere Körbe zuerst, Clip −8/+2 s), Lücken mit „Hin“ (`core/timeline.js` `luecken`). Fehlt: Fragen schon beim Lesen der Tafel (unsichere Stände/Uhr) | A |
 | 5 | KI-Schnittstelle für schwierige Stellen, Kosten pro Spiel sichtbar | 🟡 | `core/kiscan.js` (`anfrage`, `leseAntwort`, `kostenSchaetzung`), `views/kiscan.js` (Kosten vorher/live, Test an 20 Stellen). 3 echte Läufe (05.12.: 0,12 $ / 0,15 $ / 0,45 $) – Technik und Kosten ok, Ergebnis noch ungenau. Liest heute das ganze Spiel, nicht nur schwierige Stellen | A |

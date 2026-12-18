@@ -2,6 +2,13 @@
 
 Neueste oben. Format: Datum – Version – was sich für Niclas ändert.
 
+## 2026-12-18 (2) – KI-Scan: Punkte über 3 Sekunden zusammengefasst, Uhr kurz; Spielbericht zieht weniger · App-Version `2026-12-18.2`
+- Gebaut am 15.12. als Version 15.7, live erst jetzt (auf 18.1 aufgesetzt, deshalb neue Nummer).
+- Dritter echter KI-Scan von Niclas (05.12., Sprungball markiert, 4 Ablesungen/s, 15.664 Ablesungen, 0,45 $): Endstand fast richtig (57:53 statt 57:55), aber der Verlauf springt ständig hoch und runter (128/125 Änderungen, davon 62/65 nach unten; nur 26 Körbe sicher zugeordnet). Lern-Protokoll: auch mit 8 Bildern über 0,225 s fehlen oft ganze Ziffern (Gast „3“ statt 33, „30“ statt 38), das Viertel ist in 30–70 % der Ablesungen dunkel.
+- **Neuer Bildholer für den KI-Scan** (`grabKI` in `burst.js`): Punkte, Viertel und Fouls aus **16 Bildern über 3 Sekunden** (hellster Wert je Bildpunkt), die **Uhr** aus 5 Bildern über 0,3 s (sie ändert sich jede Sekunde) – beides in einem Bild an die KI, Kosten gleich. Fenster dürfen sich überlappen, deshalb reichen jetzt **2 Ablesungen pro Sekunde**. Künstliches Video mit langsam flackernden Ziffern (35–55 % dunkel): Punkte ganz lesbar 42 % → 67–70 %, der Rest sind Mischbilder direkt bei einem Korb (dort zeigt das Bild kurz alten und neuen Stand übereinander; im echten Spiel kommt das viel seltener vor als im Test, wo alle 8 s ein Korb fällt).
+- **Spielbericht (Play-by-Play) zieht schwächer, wenn viele Ablesungen pro Sekunde kommen** (`pbpW` in `decodeBoth`): Mit 4/s hat eine falsch gelesene Uhr/Viertel den Stand 4× so stark hin und her gezogen. Nachgerechnet an Niclas' Ablesungen (im Browser, ohne neuen Scan): sicher zugeordnete Körbe 26 → 46, Rücksprünge 62/65 → 23/14. Der Rest liegt an den Bildern (Heim bleibt spät bei „30“ hängen, weil die 8 dunkel war) – das soll der neue Bildholer lösen.
+- **Lern-Protokoll** enthält jetzt alle Ablesungen (`ablesungen.csv`) und den Spielbericht ohne Namen (`spielbericht_ohne_namen.json`) – damit lässt sich der Verlauf ohne neuen Scan nachrechnen. Bilder im Protokoll = genau so zusammengefasst wie für die KI.
+
 ## 2026-12-18 (1) – Ideen-Check (IDEEN.md) + Hinweis zu Minderjährigen vor Video-Export · App-Version `2026-12-18.1`
 - Neue Datei `IDEEN.md`: alle 34 Ideen und 6 Leitplanken mit Stand (✅/🟡/🧪/❌), Fundstelle im Code und Plan (A, B, C, Später). Ergebnis bei den 34 Ideen: 0 ✅, 13 🟡, 12 🧪, 9 ❌. Regel in CLAUDE.md: am Ende jeder Runde aktualisieren. README verlinkt die Datei.
 - Leitplanke 35 behoben: Vor jedem Teilen/Herunterladen eines Videos (Live-Aufnahme, Wurftraining-Aufnahme, Highlight-Tape) fragt die App mit einem Hinweis zu Minderjährigen (`videoHinweis()` in `src/ui/dom.js`), der Text steht auch im Fenster/der Karte.
